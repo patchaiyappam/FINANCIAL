@@ -63,15 +63,19 @@
             order: 3;
         }
         .podium-3 .podium-worth { color: #d97706; }
-        .rest-row {
+        #restContainer { overflow-x: auto; }
+        .rest-row, .rest-head {
             display: grid;
-            grid-template-columns: 40px 1fr auto auto auto;
+            grid-template-columns: 2rem minmax(7rem,1fr) 6rem 8rem 4rem 4rem;
+            min-width: 38rem;
             gap: 1rem;
             align-items: center;
             padding: 0.75rem 1rem;
             border-radius: var(--radius-sm);
             transition: all var(--transition-fast);
         }
+        .rest-head { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+        .rest-head span:nth-child(n+3) { padding-left: 0.6rem; }
         .rest-row:hover { background: rgba(99, 102, 241, 0.04); }
         .rest-row .rank-num {
             font-weight: 700;
@@ -80,6 +84,7 @@
             font-family: var(--font-mono);
         }
         .rest-row .player-name {
+            overflow-wrap: anywhere;
             font-weight: 600;
             color: var(--text-primary);
         }
@@ -109,9 +114,10 @@
 
         <!-- Rest -->
         <div class="glass-card-static" id="restContainer">
-            <div style="display: grid; grid-template-columns: 40px 1fr auto auto auto; gap: 1rem; padding: 0 1rem 0.5rem; font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em;">
+            <div class="rest-head">
                 <span>#</span>
                 <span>Player</span>
+                <span>Score</span>
                 <span>Net Worth</span>
                 <span>Trust</span>
                 <span>Risk</span>
@@ -149,15 +155,13 @@
             }
 
             function riskLabel(level) {
-                const l = level || 50;
+                const l = level ?? 50;
                 if (l > 70) return `<span style="color:var(--accent-rose)">${l}</span>`;
                 if (l > 40) return `<span style="color:var(--accent-amber)">${l}</span>`;
                 return `<span style="color:var(--accent-emerald)">${l}</span>`;
             }
 
-            // Escape user-controlled strings before innerHTML. Player names
-            // (public.users.name) are editable by the student via RLS → treat as
-            // untrusted. Prevents stored XSS on the public leaderboard.
+            // Treat player display names as untrusted text.
             function escapeHtml(value) {
                 return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => (
                     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -176,16 +180,24 @@
                                 title.className = 'display-hero';
                                 title.style.color = 'var(--accent-amber)';
                                 title.style['-webkit-text-fill-color'] = 'unset';
-                                subtitle.innerText = '12 months completed. Here are the final standings.';
+                                subtitle.innerText = `Final standings at Month ${game.current_month} · Top 50 by Financial Health Score`;
                                 liveIndicator.style.display = 'none';
                             } else {
+                                title.innerText = game.game_status === 'waiting' ? 'Leaderboard' : 'Live Leaderboard';
+                                title.className = 'display-hero g-text';
+                                title.style.removeProperty('color');
+                                title.style.removeProperty('-webkit-text-fill-color');
+                                liveIndicator.style.display = game.game_status === 'active' ? '' : 'none';
                                 subtitle.innerText = `Month ${game.current_month} • Status: ${game.game_status.toUpperCase()}`;
                             }
                         }
                     } catch (e) {}
 
                     const res = await fetch(`${API_BASE_URL}/leaderboard`);
+                    if (!res.ok) throw new Error('Leaderboard unavailable');
                     const data = await res.json();
+                    if (!Array.isArray(data)) throw new Error('Invalid leaderboard response');
+                    document.querySelector('.rest-head').style.display = data.length > 3 ? '' : 'none';
 
                     if (!data || data.length === 0) {
                         podium.innerHTML = '';
@@ -209,7 +221,7 @@
                                     <div class="podium-name">${escapeHtml(p.users?.name || 'Anonymous')}</div>
                                     <div class="podium-worth">${(p.financial_health_score ?? 0).toFixed(1)} pts</div>
                                     <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 0.25rem;">
-                                        ${formatINR(p.net_worth)} • Trust ${p.trust_score || 0} • Risk ${p.risk_level || 50}
+                                        ${formatINR(p.net_worth)} • Trust ${p.trust_score || 0} • Risk ${p.risk_level ?? 50}
                                     </div>
                                 </div>
                             `;
@@ -241,8 +253,11 @@
                 }
             }
 
-            await fetchLeaderboard();
-            setInterval(fetchLeaderboard, 3000);
+            async function refresh() {
+                await fetchLeaderboard();
+                setTimeout(refresh, 3000);
+            }
+            refresh();
 
             document.getElementById('logoutBtn').addEventListener('click', async () => {
                 await window.supabase.auth.signOut();

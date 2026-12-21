@@ -39,7 +39,8 @@ function showToast(message, type = 'info') {
         success: 'fa-circle-check',
         info: 'fa-circle-info'
     };
-    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${message}</span>`;
+    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span></span>`;
+    toast.querySelector('span').textContent = message;
     container.appendChild(toast);
 
     setTimeout(() => {
@@ -226,7 +227,9 @@ async function loadDashboard() {
                         saver: 'Saver',
                         earner: 'Earner',
                         investor: 'Investor',
-                        anchor: 'Anchor'
+                        anchor: 'Anchor',
+                        teacher: 'Teacher',
+                        healthcare: 'Healthcare Professional'
                     };
                     relVal.innerText = names[p.spouse_archetype] || p.spouse_archetype;
                 }
@@ -236,7 +239,7 @@ async function loadDashboard() {
         }
 
         // Risk & Trust
-        const riskLevel = p.risk_level || 50;
+        const riskLevel = p.risk_level ?? 50;
         const riskLabel = riskLevel > 70 ? 'High' : riskLevel > 40 ? 'Medium' : 'Low';
         const riskColor = riskLevel > 70 ? 'var(--accent-rose)' : riskLevel > 40 ? 'var(--accent-amber)' : 'var(--accent-emerald)';
         document.getElementById('riskVal').innerHTML = `<span style="color:${riskColor}">${riskLabel} (${riskLevel})</span>`;
@@ -261,10 +264,7 @@ async function loadDashboard() {
         }
 
         // ── Optional Choices ──
-        // Opportunities (optional_choices) were REMOVED from the player view on
-        // 2026-07-24 at the organizer's request. Backend routes and DB rows remain
-        // dormant; re-enabling is a UI change only.
-        // ── Event Logs ──
+        // Event logs
         const logContainer = document.getElementById('eventLogContainer');
         if (data.event_logs && data.event_logs.length > 0) {
             logContainer.innerHTML = data.event_logs.reverse().map(log => {
@@ -275,20 +275,17 @@ async function loadDashboard() {
                     if (entry.includes('⚠') || entry.includes('CRITICAL') || entry.includes('📉')) cls = 'negative';
                     else if (entry.includes('💰') || entry.includes('📈') || entry.includes('✅') || entry.includes('SUCCESS')) cls = 'positive';
                     else if (entry.includes('⚡') || entry.includes('!')) cls = 'warning';
-                    return `<div class="event-log-item ${cls}">${entry}</div>`;
+                    const item = document.createElement('div');
+                    item.className = 'event-log-item ' + cls;
+                    item.textContent = entry;
+                    return item.outerHTML;
                 }).join('');
                 return monthLabel + items;
             }).join('<hr style="border-color: rgba(59,130,246,0.10); margin: 1rem 0;">');
         }
 
-        // ── Trust Scores from Supabase ──
-        // Trust / relative scores were removed with the Social Investment panel.
-        // The trustPoor / trustRich elements no longer exist, so this fetch-and-write
-        // has been deleted rather than left to throw on every dashboard poll.
-
-
-        // ── UI Lock State ──
-        const actionButtons = document.querySelectorAll('.sell-btn, #relativeContainer button');
+        // UI lock state
+        const actionButtons = document.querySelectorAll('.sell-btn');
         const endTurnBtn = document.getElementById('endTurnBtn');
         const statusBanner = document.getElementById('statusBanner');
 
@@ -338,75 +335,6 @@ window.sellAsset = async function(asset) {
         await loadDashboard();
     } catch (err) {
         showToast('Failed to sell asset', 'error');
-    }
-};
-
-// ── Handle Relative → POST /handle-relative ──
-window.handleRelative = async function(relative_type, action) {
-    if (action === 'none') {
-        try {
-            const h = await getAuthHeaders();
-            const res = await fetch(`${API_BASE_URL}/handle-relative`, {
-                method: 'POST',
-                headers: h,
-                body: JSON.stringify({ relative_type, action: 'none' })
-            });
-            const data = await res.json();
-            showToast(data.message, 'info');
-        } catch (err) {
-            showToast('Action failed', 'error');
-        }
-        return;
-    }
-
-    const cost = action === 'medium' ? '₹2,000' : '₹5,000';
-    if (!confirm(`Help ${relative_type} relative for ${cost}?`)) return;
-
-    try {
-        const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/handle-relative`, {
-            method: 'POST',
-            headers: h,
-            body: JSON.stringify({ relative_type, action })
-        });
-        const data = await res.json();
-        if (res.ok) {
-            showToast(data.message, 'success');
-        } else {
-            showToast(data.error, 'error');
-        }
-        await loadDashboard();
-    } catch (err) {
-        showToast('Action failed', 'error');
-    }
-};
-
-// ── Buy Optional Choice → POST /buy-choice ──
-// buyOptionalChoice removed with the opportunities panel (2026-07-24).
-
-
-// ── Reveal Trait → POST /courtship/reveal ──
-window.revealTrait = async function(archetype_id, trait_key) {
-    const datesUsed = parseInt(document.getElementById('datesUsedVal').innerText || '0');
-    if (datesUsed >= 3) {
-        if (!confirm("You have used all 3 free dates. Going on an extra date to reveal this trait costs ₹5,000. Proceed?")) return;
-    }
-    try {
-        const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/courtship/reveal`, {
-            method: 'POST',
-            headers: h,
-            body: JSON.stringify({ archetype_id, trait_key })
-        });
-        const data = await res.json();
-        if (res.ok) {
-            showToast(data.message, 'success');
-            await loadDashboard();
-        } else {
-            showToast(data.error, 'error');
-        }
-    } catch (err) {
-        showToast('Failed to reveal candidate trait', 'error');
     }
 };
 
@@ -674,7 +602,7 @@ function renderActionBanner(alloc, player, courtship, negotiation) {
             : 'Discuss the proposed budget and confirm your decision before completing this month.';
         document.getElementById('actionBannerBtn').innerText = marriagePending ? 'Meet the candidates' : 'Discuss the budget';
         document.getElementById('actionBannerBtn').onclick = () => {
-            switchTab('home');
+            switchTab(marriagePending ? 'home' : 'protect');
             document.getElementById(marriagePending ? 'courtshipSection' : 'negotiationSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
         };
         return;

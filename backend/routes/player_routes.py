@@ -8,15 +8,12 @@ from supabase_client import supabase
 from services.auth_service import get_user_id
 from services.game_service import (
     get_game_state, get_player, get_total_loans,
-    get_optional_choices, get_trust_scores, get_all_event_logs,
-    get_pending_sales, fair_roll, mark_action, get_active_loans,
+    get_trust_scores, get_all_event_logs, get_active_loans,
     get_market_scenario_row, get_month_allocation, allocation_done, allocation_key,
     action_done, apply_player_txn, PlayerTxnError, require_playable
 )
 from models.constants import (
-    INITIAL_BUDGET, SELL_PENALTY_RATE, TRUST_HELP_AMOUNTS, TRUST_SCORE_GAIN,
-    BIKE_DOWN_PAYMENT,
-    VALID_RELATIVE_TYPES,
+    INITIAL_BUDGET, SELL_PENALTY_RATE, BIKE_DOWN_PAYMENT,
     LIFESTYLE_COSTS, ARCHETYPES, WEDDING_COST, SPOUSE_BASE_EXPENSE, MARRIAGE_MONTH,
     MONTHLY_INCOME, LOAN_INTEREST_RATE, LOAN_TERM_OPTIONS, LOAN_MIN_AMOUNT,
     MAX_TOTAL_DEBT_MULTIPLE, MAX_EMI_TO_INCOME, INSURANCE_PLANS,
@@ -190,6 +187,8 @@ def allocate_month1():
     try:
         new_state = supabase.rpc('initialize_player', {'p_state': new_state}).execute().data
     except Exception as e:
+        if 'PLAYER_ABSENT' in str(e):
+            return jsonify(error='Marked absent. Ask your host to restore your place in Month 1.'), 409
         print(f"DEBUG: Allocation Database Error: {e}")
         return jsonify({"error": f"Database processing failed: {str(e)}"}), 500
 
@@ -219,7 +218,6 @@ def get_dashboard():
     from engine.scoring import score_player_snapshot
     player.update(score_player_snapshot(player))
     game = get_game_state()
-    choices = get_optional_choices(player['month'])
     trust_scores = get_trust_scores(user_id)
     event_logs = get_all_event_logs(user_id)
     portfolio = normalize_portfolio(player.get('investment_portfolio') or {})
@@ -264,7 +262,7 @@ def get_dashboard():
         "marriage_month": MARRIAGE_MONTH,
         "wedding_cost": WEDDING_COST,
         "spouse_base_expense": SPOUSE_BASE_EXPENSE,
-        "extra_date_cost": 5000,
+        "extra_date_cost": 0,
         "spouse_options": spouse_options,
         "reveals": revealed_rows,
         "dates_used": len(revealed_rows)
@@ -314,7 +312,7 @@ def get_dashboard():
     return jsonify({
         "player": player,
         "game": game,
-        "choices": choices,
+        "choices": [],
         "trust_scores": trust_scores,
         "event_logs": event_logs,
         "courtship": courtship,
@@ -428,7 +426,7 @@ def allocate_month():
     # ── Loan prepayment: cannot prepay more than is outstanding ──
     active_loans = get_active_loans(user_id)
     outstanding = sum(float(l['current_amount']) for l in active_loans)
-    if to_prepay > outstanding + 0.5:
+    if to_prepay > round(outstanding, 2):
         return jsonify({
             "error": f"Prepayment ₹{to_prepay:,.0f} exceeds outstanding debt of ₹{outstanding:,.0f}."
         }), 400
@@ -689,19 +687,7 @@ def _negotiation_context(user_id, player, game):
     if month != FESTIVAL_EVENT["month"]:
         return None, "The family function conversation opens in Month " + str(FESTIVAL_EVENT["month"]) + "."
 
-    try:
-        catalogue = supabase.table('spouse_proposals').select('*').order('id').execute().data or []
-    except Exception:
-        catalogue = []
-
-    if month == FESTIVAL_EVENT["month"]:
-        # Month-6 family festival (Stage 2 + Phase 3A): the festival IS this
-        # month's conversation. Character-adjusted INITIAL ask only — same
-        # proposal shape, same deterministic/idempotent rule, and the
-        # negotiation engine downstream is untouched.
-        proposal = festival_service.generate_festival_budget(user_id, month, arch)
-    else:
-        proposal = negsvc.generate_proposal(user_id, month, arch, catalogue)
+    proposal = festival_service.generate_festival_budget(user_id, month, arch)
     if not proposal:
         return None, "She has nothing to raise this month."
 
@@ -751,17 +737,20 @@ def negotiate_interpret():
         return jsonify({"error": str(e), "needs_rephrase": True}), 400
 
     try:
-        supabase.table('player_negotiations').insert({
+        saved = supabase.table('player_negotiations').insert({
             "user_id": user_id, "month": ctx['month'], "round": ctx['round'],
             "raw_text": text, "intent": extracted['intent'],
             "params": extracted['params'], "confirmed": False,
+            "rule_input": {"argument_features": arg_features},
             "outcome": "pending", "ai_source": extracted['ai_source'],
         }).execute()
+        pending_id = saved.data[0]['id']
     except Exception as e:
         print(f"DEBUG: negotiation audit insert failed: {e}")
         return jsonify({'error': 'Could not save the interpretation. Please send your message again.'}), 503
 
     return jsonify({
+        "pending_id": pending_id,
         "intent": extracted['intent'],
         "params": extracted['params'],
         "ai_source": extracted['ai_source'],
@@ -830,15 +819,17 @@ def negotiate_commit():
     except Exception:
         pending = []
     pending = [row for row in pending if row.get('params') == params]
+    if 'pending_id' in body:
+        pending = [row for row in pending if row['id'] == body['pending_id']]
+    pending.sort(key=lambda row: row['id'], reverse=True)
     if not pending:
         return jsonify({
             "error": "Send your message to her first, then confirm what she understood.",
             "needs_rephrase": True,
         }), 400
 
-    # Extract argument features from the player's text for character evaluation
-    raw_text = pending[0].get('raw_text') or ''
-    arg_features = ai_service.extract_argument_features(raw_text, ctx['proposal'])
+    # Confirm the recorded interpretation even if the AI provider changes.
+    arg_features = (pending[0].get('rule_input') or {}).get('argument_features') or {}
 
     prev_cat = None
     if ctx.get('history'):
@@ -884,6 +875,8 @@ def negotiate_commit():
                 'id': pending[0]['id'], 'round': ctx['round'], 'intent': intent,
                 'params': params, 'outcome': result['outcome'],
                 'rule_input': {'ask': ctx['proposal']['ask'], 'round': ctx['round'],
+                               'argument_features': arg_features,
+                               'primary_category': arg_features.get('primary_category'),
                                'satisfaction': ctx['satisfaction'],
                                'required_minimum': result['required_minimum']},
                 'rule_output': {'outcome': result['outcome'],
@@ -1134,110 +1127,11 @@ def sell_investment_asset():
 
 
 # ──────────────────────────────────────────────
-# BUY OPTIONAL CHOICE
-# ──────────────────────────────────────────────
+# Retired actions cannot affect competitive standings.
 @player_bp.route('/buy-choice', methods=['POST'])
-def buy_choice():
-    user_id = get_user_id(request)
-    if not user_id:
-        return jsonify({"error": "Unauthorized"}), 401
-
-    # A-02: unified gate — active game + turn not locked/processing.
-    player, game, err = require_playable(user_id)
-    if err:
-        return jsonify({"error": err[0]}), err[1]
-
-    from services.choice_service import execute_choice
-    result = execute_choice(player, (request.json or {}).get('choice_id'))
-
-    if "error" in result:
-        return jsonify(result), 400
-    return jsonify(result)
-
-
-# ──────────────────────────────────────────────
-# HANDLE RELATIVE / SOCIAL EVENT
-# ──────────────────────────────────────────────
 @player_bp.route('/handle-relative', methods=['POST'])
-def handle_relative():
-    user_id = get_user_id(request)
-    if not user_id:
-        return jsonify({"error": "Unauthorized"}), 401
-
-    # A-02: unified gate — active game + turn not locked/processing.
-    player, game, err = require_playable(user_id)
-    if err:
-        return jsonify({"error": err[0]}), err[1]
-
-    data = request.json or {}
-    relative_type = str(data.get('relative_type', '')).strip().lower()
-    action = data.get('action', 'none')
-
-    if action not in ('none', 'medium', 'high'):
-        return jsonify({"error": "Invalid action."}), 400
-
-    # C-01: relative_type must be a KNOWN relative. The backend is authoritative —
-    # without this, any invented string is a fresh idempotency key, so the
-    # "one help per relative per month" cap was bypassable and trust was farmable.
-    if relative_type not in VALID_RELATIVE_TYPES:
-        return jsonify({"error": f"Unknown relative. Choose one of {sorted(VALID_RELATIVE_TYPES)}."}), 400
-
-    cost = TRUST_HELP_AMOUNTS.get(action, 0)
-    trust_gain = TRUST_SCORE_GAIN.get(action, 0)
-    month = int(player['month'])
-
-    # Declining is free and does NOT consume the per-relative slot.
-    if action == 'none':
-        return jsonify({"message": "You chose not to help. No trust gained.", "trust_change": 0})
-
-    # Friendly pre-check; the authoritative affordability check is under the lock.
-    if float(player.get('cash', 0)) < cost:
-        return jsonify({"error": f"Not enough cash. Need ₹{cost:,} but have ₹{float(player.get('cash', 0)):,.0f}"}), 400
-
-    # A-01: atomic apply. cash out + trust up as ADDITIVE deltas (so the monthly
-    # event engine's trust changes are never clobbered), with the once-per-relative
-    # claim (relative:{type}) inside the same row-locked transaction.
-    try:
-        apply_player_txn(
-            user_id, month, action_key=f"relative:{relative_type}",
-            require_cash=float(cost),
-            deltas={"cash": -float(cost), "trust_score": float(trust_gain)},
-        )
-    except PlayerTxnError as e:
-        if e.kind == 'DUPLICATE_ACTION':
-            return jsonify({"error": "You already helped this relative this month."}), 400
-        if e.kind == 'INSUFFICIENT_CASH':
-            return jsonify({"error": f"Not enough cash. Need ₹{cost:,}."}), 400
-        if e.kind == 'PLAYER_NOT_FOUND':
-            return jsonify({"error": "Player not found"}), 404
-        return jsonify({"error": "Could not process. No money moved."}), 400
-
-    # Best-effort per-relative audit rows (trust/spend history; not a balance).
-    try:
-        existing = supabase.table('player_relative_score').select('*').eq('user_id', user_id).eq('relative_type', relative_type).execute()
-        if existing.data:
-            supabase.table('player_relative_score').update({
-                'trust_score': int(existing.data[0].get('trust_score', 0)) + trust_gain,
-                'total_spent': float(existing.data[0].get('total_spent', 0)) + cost
-            }).eq('user_id', user_id).eq('relative_type', relative_type).execute()
-        else:
-            supabase.table('player_relative_score').insert({
-                'user_id': user_id, 'relative_type': relative_type,
-                'trust_score': trust_gain, 'total_spent': cost
-            }).execute()
-        supabase.table('player_relative_actions').insert({
-            'user_id': user_id, 'month': month, 'relative_type': relative_type,
-            'action_taken': action, 'amount_spent': cost
-        }).execute()
-    except Exception as e:
-        print(f"DEBUG: relative audit rows failed: {e}")
-
-    return jsonify({
-        "message": f"Helped {relative_type} relative ({action}). Spent ₹{cost:,}. Trust +{trust_gain}.",
-        "trust_change": trust_gain,
-        "amount_spent": cost
-    })
-
+def retired_action():
+    return jsonify(error='This action is closed for this competition.'), 410
 
 # ──────────────────────────────
 # LEADERBOARD
@@ -1308,7 +1202,7 @@ def courtship_reveal():
         return jsonify({'error': 'Date could not be saved. No money moved.'}), 500
 
     return jsonify({
-        "message": f"Successfully went on a date! Spent ₹{cost:,} cash.",
+        "message": "All profile details are free to view.",
         "cost": cost,
         "revealed_value": _get_revealed_value(archetype_id, trait_key)
     })

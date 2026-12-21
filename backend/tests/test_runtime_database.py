@@ -40,6 +40,17 @@ class RuntimeDatabaseTests(unittest.TestCase):
         args.update(changes)
         return self.db.rpc('player_apply_atomic', args).execute().data
 
+    def test_deployment_guide_checks_installed_schema(self):
+        guide = (ROOT / 'DEPLOY_FRESH.md').read_text(encoding='utf-8')
+        check = guide.split('```sql')[1].split('```')[0]
+        game_sql, routines_sql, _ = check.split(';')
+        game = self.db.call(game_sql)['rows'][0]
+        self.assertEqual((game['cases'], game['spouses']), (1, 6))
+        routines = self.db.call(routines_sql)['rows']
+        self.assertEqual(len(routines), 7)
+        for row in routines:
+            self.assertEqual((row['backend'], row['anonymous'], row['player']), (True, False, False), row)
+
     def test_fresh_schema_and_repeat_install_preserve_data(self):
         self.db.install()
         self.assertEqual(float(self.db.table('player_state').select().execute().data[0]['cash']), 100000)
@@ -74,9 +85,9 @@ class RuntimeDatabaseTests(unittest.TestCase):
             self.txn(p_action_key='failure', p_deltas={'cash': -1000})
 
     def test_initial_allocation_log_failure_is_retryable(self):
-        # Reproduce the missing deployed RPC, then install the repair twice.
+        # The canonical installation must restore a missing RPC.
         self.db.call('DROP FUNCTION public.initialize_player(jsonb)', exec=True)
-        repair = (ROOT / 'repair_initialize_player.sql').read_text(encoding='utf-8')
+        repair = (ROOT / 'supabase.sql').read_text(encoding='utf-8')
         self.db.call(repair, exec=True)
         self.db.call(repair, exec=True)
         self.assertEqual(float(self.db.table('player_state').select().execute().data[0]['cash']), 100000)
@@ -99,16 +110,16 @@ class RuntimeDatabaseTests(unittest.TestCase):
             self.db.call('DROP TRIGGER fail_initial_log ON player_month_log; DROP FUNCTION fail_initial_log();', exec=True)
         self.assertEqual(self.db.rpc('initialize_player', {'p_state': initial}).execute().data['status'], 'waiting')
 
-    def test_reveal_charge_and_record_are_atomic(self):
+    def test_visible_profiles_are_free_and_repeated_views_are_safe(self):
         for trait in ('income', 'expense_mod', 'assets'):
             result = self.txn(p_sets={'reveal': {'archetype_id': 'saver', 'trait_key': trait}})
             self.assertEqual(float(result['reveal_cost']), 0)
         args = {'reveal': {'archetype_id': 'anchor', 'trait_key': 'income'}}
-        self.assertEqual(float(self.txn(p_sets=args)['cash']), 95000)
-        self.assertEqual(float(self.txn(p_sets=args)['cash']), 95000)
+        self.assertEqual(float(self.txn(p_sets=args)['cash']), 100000)
+        self.assertEqual(float(self.txn(p_sets=args)['cash']), 100000)
         with self.assertRaises(RuntimeError):
             self.txn(p_sets={'reveal': {'archetype_id': 'missing', 'trait_key': 'income'}})
-        self.assertEqual(float(self.txn()['cash']), 95000)
+        self.assertEqual(float(self.txn()['cash']), 100000)
 
     def test_gate_rejects_unlocked_players_and_single_is_valid(self):
         result = self.db.rpc('begin_month_transition', {'p_expected_month': 6}).execute().data
@@ -122,15 +133,16 @@ class RuntimeDatabaseTests(unittest.TestCase):
             self.txn(p_sets={'insurance_plan': 'none'})
 
     def test_absent_unstarted_players_do_not_block_but_started_players_do(self):
-        for index, username in enumerate(('cb22s612706', 'manoj', 'patchai2004'), 2):
+        for index, username in enumerate(('absent1', 'absent2', 'absent3'), 2):
             uid = f'00000000-0000-0000-0000-{index:012d}'
             self.db.call('INSERT INTO auth.users(id,email) VALUES ($1,$2)',
                          [uid, username + '@event.local'])
         self.db.table('game_control').update({'current_month': 1}).eq('id', 1).execute()
         self.db.table('player_state').update({'month': 1, 'status': 'active'}).eq('user_id', UID).execute()
-        repair = (ROOT / 'mark_absent_players.sql').read_text(encoding='utf-8')
-        self.db.call(repair, exec=True)
-        self.db.call(repair, exec=True)
+        for index in range(2, 5):
+            self.db.rpc('admin_game_action', {'p_actor': UID, 'p_action': 'attendance',
+                        'p_user': f'00000000-0000-0000-0000-{index:012d}',
+                        'p_data': {'absent': True}}).execute()
         gate = self.db.rpc('begin_month_transition', {'p_expected_month': 1}).execute().data
         self.assertFalse(gate['ready'])
         self.assertEqual(gate['unlocked_count'], 1)

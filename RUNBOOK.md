@@ -12,9 +12,12 @@ Keep these open on event day: the Supabase dashboard (SQL Editor + Table Editor)
 - [ ] Backend up: `GET /health` returns `{"status":"ok"}`.
 - [ ] Admin login works at `/admin-login.html`; your account is in `public.admins`.
 - [ ] `game_control` is at **month 1 / `waiting`** (Table Editor) — not left `ended` from a test.
-- [ ] Content present: `events` and `optional_choices` have rows for months 2–12.
+- [ ] Check the intended event and market schedule. A fresh installation can have no authored events.
+- [ ] Confirm the admin can access the recovery mailbox. Open **Admin Login → Forgot password** with the admin email. Follow the link and enter the new password twice.
+- [ ] After starting, open **Players → Player Roster**. Mark unstarted non-attendees **Mark absent**. Use **Restore** before Month 2 if they arrive. A new game clears absence marks.
+- [ ] In Month 6 everyone must choose a spouse or stay single. In Month 7 married players must resolve **Discuss the budget**. Neither round needs an admin switch.
 - [ ] **Fresh Supabase backup taken** (Database → Backups). This is your rollback point.
-- [ ] Email confirmation OFF; all student accounts pre-created and can log in.
+- [ ] Public signups are disabled for this event. Test that the provisioned student usernames can log in.
 
 ---
 
@@ -38,7 +41,7 @@ Keep these open on event day: the Supabase dashboard (SQL Editor + Table Editor)
 
 Admin events live in the `events` table and are only applied when you run **Next Month**. As long as you have **not** advanced into that month:
 
-1. Admin panel → delete the event (`DELETE /event/<id>`), or Table Editor → `events` → delete the row.
+1. Delete the future event from the admin panel. If the panel rejects the action, refresh the game status before retrying.
 2. Re-add it correctly for the intended month.
 3. Then advance.
 
@@ -63,13 +66,9 @@ Month processing is **atomic and idempotent** — the RPC refuses to reprocess a
 
 **Symptom:** a single player's cash/stocks/gold/emergency_fund/loans is wrong.
 
-1. Admin panel → **Players** → edit the player. Only whitelisted fields are editable.
-2. On save, the backend **recomputes** `net_worth`, `risk_level`, and `financial_health_score` from the corrected components (you cannot type a fake net worth), and writes an audit row to `player_month_log` ("🛠️ Admin manual adjustment").
-3. The leaderboard reflects the corrected rank immediately (no need to advance a month).
-
-Do this for individual corrections. Do **not** use it to rewrite an entire month for everyone — that's what processing is for.
-
-**Reset one player** (let them re-allocate from scratch): Players → **Reset**. This wipes only that player's rows (state, loans, sales, relatives, logs, month-actions). Irreversible for that player.
+1. Open **Players** and review the current balances. Edit cash, stocks, gold or emergency fund. Reduce debt only to correct a recorded overstatement. The oldest outstanding loan is reduced first.
+2. Save and confirm the leaderboard. If another change arrived first, refresh and reassess the amounts. The correction is recorded in the monthly log and admin history.
+3. During active Month 1 only, **Reset** clears the selected player's gameplay history so they can allocate again. If they cannot attend, mark them absent after reset. Never reset a player to skip a later turn.
 
 ---
 
@@ -106,7 +105,7 @@ Use only when a single-player or event-level fix can't recover the situation (ac
 | Wrong event, already processed | Add corrective event next month / §4 | History immutable |
 | Advanced too early | Continue if harmless, else §6 rollback | Only via backup |
 | One player wrong | Panel → edit (auto-recomputes score) | Audit-logged |
-| One player restart | Panel → Reset | No (that player) |
+| One player restart | Players → Reset in active Month 1 only | No (that player) |
 | Start Game misclick | §6 restore backup | Only via backup |
 | Anything code/schema-level | **Finish/abort game first**, then fix between games | — |
 

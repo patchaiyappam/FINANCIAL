@@ -1,5 +1,7 @@
 # ADR-014 — Spouse Negotiation Subsystem
 
+> Historical design. The current game requires one family function conversation in Month 7 for players who married in Month 6. See [PRD](PRD.md) for the active schedule.
+
 **Status:** PROPOSED — awaiting ratification
 **Date:** 2026-07-24
 **Change level (ADR-013):** **L4** — new subsystem + financial mutation + new external dependency

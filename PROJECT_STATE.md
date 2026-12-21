@@ -1,90 +1,71 @@
-# Money Master - Current Project State
+# Money Master · Current project state
 
-Base state documented 2026-09-08 after controlled implementation. Strategic
-investment update: 2026-10-20. Old RC/audit documents remain historical.
+This file, the [PRD](PRD.md), [SRS](SRS.md), [investment rules](INVESTMENT_RULES.md)
+and [fresh setup guide](DEPLOY_FRESH.md) describe the current release candidate.
+Earlier audits, trial reports, proposals and design records are historical.
+Use [supabase.sql](supabase.sql) alone for a new database.
 
-## Scope and repository
+## What players experience
 
-The supplied starting-point note references clean `main` on 2026-09-08. The
-workspace inspected for this implementation already contained uncommitted
-workflow-audit changes; they were retained. Changes remain uncommitted.
-No live database, Render deployment or Netlify deployment was changed or inspected.
+| When | Decision and effect |
+| --- | --- |
+| Month 1 | Allocate ₹1,00,000. Confirming the initial allocation locks that turn. Unstarted absentees can be marked or restored by the host. |
+| Months 2–12 | Review income, costs, markets, events, insurance and loans. Allocate available money, including any cash retained, then lock. |
+| Month 6 | Choose one of six visible profiles or stay single. A wedding costs ₹25,000 immediately and combines existing assets and liabilities. The decision is final. |
+| Month 7 | Spouse income and expenses begin. Married players resolve the family function budget, including the option to refuse. The confirmed outcome is recorded once. |
+| Months 8–12 | Shared expenses and income continue for married players. No further family function is scheduled. |
+| Final turn | The host advances after the final locks. Financial Health Score determines rank, with net worth as the tie-breaker. The public board displays the top 50. |
 
-The existing concept is preserved: 12 admin-paced months, recurring allocation,
-insurance, loans, Month 4 marriage, Month 6 festival, spouse negotiations and
-Financial Health Score. No score weights or spouse archetype economics changed.
+## Host and database changes
 
-The 2026-10-20 investment update adds eleven simulated products to the existing
-allocation/monthly processing flow. It uses portfolio lots in player_state,
-shared monthly market scenarios, modeled fees, early exits and maturity. The
-Horizon Lab remains outside competition scoring. The current workspace already
-had uncommitted workflow-audit changes when this update began; they were retained.
-No hosted database, deployment, or environment file was changed.
+- Attendance lasts one game. A late account cannot hold up Month 2 or later.
+  Participating players still have to complete each turn.
+- Start, reset, attendance, financial corrections and scheduled content changes
+  use a database transaction and record the admin operation. Starting a new game
+  clears gameplay. Resetting one player is available only in active Month 1.
+- Admin debt corrections update active loans. Reductions apply oldest first.
+  The panel detects stale balances. Released rounds are locked during play.
+- Optional purchase and relative-help endpoints are retired. Spouse profiles
+  are free. The family schedule is automatic.
+- Admin recovery uses the admin email and a verified session. See the
+  [runbook](RUNBOOK.md) for setup and recovery during an event.
 
-## Database
+## Local verification
 
-Use supabase.sql as the canonical installation/upgrade path. It now includes all
-runtime tables, household/insurance/loan fields, event categories, investment
-portfolio storage and transaction functions. The file is repeatable and
-transactional. Existing rows are retained. Do not apply the standalone investment
-migration from the supplied archive or replay historical migrations after it.
+**140 tests passed with zero skips** in the full Python suite, including
+native PostgreSQL concurrency and the checks from the installation guide.
+The two Chrome checks passed separately. The game strategy simulation ran
+locally. Authentication tests cover a temporary read failure, an unavailable
+service, a failed admin lookup and rejected credentials.
 
-Fresh installation, repeat installation, rollback behavior, runtime table/RPC
-coverage and monthly state persistence have local PostgreSQL test coverage.
-The dependency map is in IMPLEMENTATION_PLAN.md.
+- Flask and a disposable PostgreSQL-compatible database exercise a fresh
+  install, repeat installation, transaction rollback, loans, sale credits,
+  investment lots, insurance, turn locks and final ranking. The two-player
+  rehearsal includes an absent third account, a marriage and a single player.
+- Native PostgreSQL tests submit 80 competing balance changes and 25 attempts
+  with the same action identifier. They check for lost updates and duplicate
+  charges.
+- Chrome exercises the real local pages with simulated network responses.
+  Coverage includes admin recovery, an expired link, password mismatch,
+  marking and restoring attendance, candidate layouts on desktop and mobile,
+  affordability, the Month 7 conversation shortcut and a confirmed refusal.
+- The isolated batch check advances 500 player states and updates 1,000 loans. Hosted latency and
+  simultaneous browser capacity require a separate rehearsal.
 
-## Repairs
+## Remaining release checks
 
-- Database-backed readiness gate counts unlocked and not-yet-allocated players.
-  A shared game lock serializes player transactions against month freezing.
-- Initial allocation writes state, action claim and log in one transaction.
-- Month processing persists all fields returned by the engine, including spouse,
-  satisfaction, household modifiers, insurance and new-loan terms.
-- Negotiation confirmation and financial effects commit together; confirmation
-  must match the saved intent parameters.
-- Reveal charging and the reveal record are atomic. Insurance uses the existing
-  atomic player transaction.
-- Staying single is valid under the spouse foreign key.
-- Month 12 finalization recalculates final scores and then ends the game atomically.
-- Wedding and revealed traits render backend data. Expense displays use current
-  backend values; the lifestyle-selector callback scope is repaired.
-- Event entry preserves its category, with category selection in the admin form.
-- Zero spouse satisfaction is retained instead of resetting to the default.
-- Investment purchases join the current monthly allocation transaction; sale
-  snapshots use row locking, compare-and-swap and a required idempotency key.
-- Shared scenarios drive product returns; fees and maturities run in monthly
-  processing. Month 12 next-month asset sales are blocked, while investment exits
-  are immediate and quoted before confirmation.
-- Current dashboard and leaderboard scores recalculate from the latest portfolio
-  snapshot, so investment mutations appear before the next monthly roll.
+The local frontend and backend use a fresh hosted Supabase installation.
+All 22 public tables have row-level security enabled. Seven privileged game
+functions and six spouse profiles were checked. Public signup is disabled.
+No old accounts or game history were imported.
 
-Optional choices intentionally remain hidden. Backend functionality is preserved.
+Two concurrent players and one absent account completed a 12-month rehearsal
+through local Flask and hosted authentication and storage. The rehearsal
+covered attendance, denied admin access, a sale, insurance, a loan, marriage
+and staying single, the family budget decision, turn locks and final scores.
+The local browser displayed both scores. Temporary users were removed.
+The game was returned to Month 1, waiting, with the admin account retained.
 
-## Verification and limits
-
-The isolated lifecycle exercises the actual Flask routes and canonical SQL through
-12 months, including marriage, insurance, a voluntary loan, sale credits, the
-festival and a later spouse conversation. Authentication is a local test fixture;
-AI uses its supported offline path. This is not a deployed Supabase/browser test.
-
-PGlite supplies a local PostgreSQL engine. Native simultaneous-client tests require
-pgserver/psycopg and remain skipped on this machine. They now reference the
-canonical schema rather than the historical atomic migration.
-
-The six-strategy simulation compares a baseline and the existing event pack.
-Healthy liquidity wins over greater risky wealth in the baseline. The event-pack
-stress path drives all six fixed, uninsured, single strategies into debt. This is
-a content/balance review signal, not proof that no adaptive strategy can succeed.
-Weights and event content were left unchanged.
-
-## Next acceptance checks
-
-1. Apply the canonical schema to an isolated Supabase staging project and verify
-   real account login, RLS, PostgREST RPC discovery and the deployed UI.
-2. Run native PostgreSQL concurrency checks and a multi-player rehearsal.
-3. Review authored content using insurance, spouse choices and adaptive strategies
-   before selecting the actual pilot schedule.
-4. Deploy only after those checks; live version and data are currently unverified.
-
-Detailed results, per-file changes and the verdict are in IMPLEMENTATION_REPORT.md.
-Product formulas and limits are in INVESTMENT_RULES.md.
+The Render and Netlify switch is pending hosting sign-in. Verify the public
+site, admin recovery email delivery and audience capacity before invitations.
+Review event content and market scenarios before the first live start.

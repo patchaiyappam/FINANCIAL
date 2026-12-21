@@ -37,7 +37,7 @@ def get_active_loans(user_id: str) -> list:
 def get_total_loans(user_id: str) -> float:
     """Calculate total outstanding loan amount for a player."""
     loans = get_active_loans(user_id)
-    return sum(float(r['current_amount']) for r in loans)
+    return round(sum(float(r['current_amount']) for r in loans), 2)
 
 
 def get_pending_sales(user_id: str, month: int) -> list:
@@ -142,7 +142,10 @@ def get_leaderboard(limit: int = 50) -> list:
         row.update(score_player_snapshot(row))
     rows.sort(key=lambda row: (float(row.get('financial_health_score') or 0),
                                float(row.get('net_worth') or 0)), reverse=True)
-    return rows[:limit]
+    # Public standings only need the display name and the four visible statistics.
+    fields = ('financial_health_score', 'net_worth', 'risk_level', 'trust_score')
+    return [{'users': {'name': (row.get('users') or {}).get('name')},
+             **{key: row.get(key) for key in fields}} for row in rows[:limit]]
 
 
 # ──── Fair Probability Engine ────

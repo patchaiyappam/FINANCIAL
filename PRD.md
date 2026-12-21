@@ -1,6 +1,6 @@
 # Money Master - Product Requirements Document
 
-Current implementation: 2026-10-20. Owner: A. Patchaiyappan.
+Owner — A. Patchaiyappan. Current rules for the 12-month event.
 This document reflects executable behavior; historical design documents may
 describe older costs, marriage timing or future household architecture.
 
@@ -20,10 +20,11 @@ From Months 2-12, the engine adds Rs1,00,000 salary and processes the month.
 Players then make decisions and submit their monthly allocation, which may retain
 cash. Players with more than Rs0.50 cash must record allocation before locking.
 
-Month advancement is synchronized. All player states must be in the current month
-and locked; all provisioned non-admin users must have completed initial allocation.
-The administrator receives the number of unready players instead of a partial
-advancement. Manual start, settings, corrections, reset and end controls remain.
+In Month 1, each registered non-admin account must either finish allocation
+or be marked absent by an admin. Only accounts without a player state can be
+marked absent or restored. Registration for this game closes at Month 2.
+Every participant must lock before advancement. Starting a new game clears
+attendance and all previous turns. A single-player reset is limited to Month 1.
 
 ## Financial decisions
 
@@ -47,8 +48,7 @@ advancement. Manual start, settings, corrections, reset and end controls remain.
 - Insurance: no cover, Basic (Rs2,500/month, 50% eligible coverage), or Comprehensive
   (Rs6,000/month, 80%). Premiums begin at subsequent monthly processing.
   Medical and emergency cash losses are eligible; market losses are not.
-- Optional choices: backend and admin support remains, but the player UI keeps
-  them hidden by the organizer's explicit decision. Relative-help routes also remain.
+- Optional purchases and relative-help actions are disabled for this competition.
 
 Inflation is 0.5% monthly from Month 4. The dashboard distinguishes base living
 costs from current household costs, including inflation, bike savings, spouse
@@ -57,28 +57,26 @@ are separate obligations.
 
 ## Marriage and spouse
 
-In Month 4, the administrator may open marriage. Candidates are Saver, Earner,
-Investor and Anchor. A player may reveal income, expenses and assets. Three
-distinct reveals are free; later reveals cost Rs5,000 each. Repeating an existing
-reveal is free. Choosing a spouse or staying single is final for this game.
+**Month 6 — marriage.** The family automatically presents six profiles. Show
+income, expenses, starting assets and debt before the player chooses. The player
+must choose a spouse or stay single to lock the turn. Both decisions are final.
+Staying single costs nothing. Marriage requires ₹25,000 available cash. Apply
+the wedding cost and spouse assets and liabilities once. Keep the existing game,
+player account and turn history. Do not pay a spouse salary or charge recurring
+spouse expenses during Month 6.
 
-A wedding costs Rs25,000. The spouse's assets/liabilities and current-month net
-income/expense flow apply once at marriage; subsequent monthly processing applies
-recurring income and expenses. These values remain on player_state. There is no
-new household ownership model in this implementation.
+**Months 7–12 — shared household.** Apply recurring spouse income and expenses
+once per monthly transition to that same player. Single players retain their
+individual budget.
 
-If the round is open, players must choose spouse or single before locking Month 4.
-The database rechecks timing, round availability and prior selection atomically.
-
-When the administrator enables conversations, the spouse makes a proposal.
-The player sends a message, sees the interpreted intent and parameters, and
-confirms it. The deterministic evaluator controls the amount, satisfaction and
-household effects. The confirmed result and financial changes commit together.
-
-Month 6 is the family festival, a one-time consumption decision. Other months use
-authored or built-in proposals, including saving, protection, investment and
-lifestyle requests. The existing character model affects negotiations. AI remains
-an interpretation/narration layer and has an offline fallback.
+**Month 7 only — family function.** Married players must resolve the family
+function budget before locking. The dashboard opens the conversation from
+**Discuss the budget**. Show the interpreted message and require confirmation
+before applying the rules. A refusal completes the decision. A counteroffer
+may require further discussion. Spending on this function is a one-time cost.
+The rules engine decides the outcome and satisfaction changes. Offline
+interpretation is available. No host toggle or authored proposal can replace
+this round. Months 8–12 have no required spouse chat.
 
 ## Events and content
 
@@ -110,10 +108,9 @@ turns are locked, refreshes it from the final portfolios before ending the game.
 
 ## Operational status
 
-The canonical schema and isolated API/database 12-month lifecycle have been
-verified locally. Live authentication, PostgREST integration, native concurrent
-clients and a deployed browser rehearsal remain separate acceptance checks.
-See IMPLEMENTATION_REPORT.md for current evidence and readiness.
+See [Project state](PROJECT_STATE.md) for current verification and limitations.
+The public leaderboard shows up to 50 players. Rehearse the deployed frontend,
+authentication and database together before an event.
 
 No divorce, children, separate household accounts or other future mechanics are
 introduced by this implementation.

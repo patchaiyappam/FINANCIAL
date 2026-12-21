@@ -164,11 +164,15 @@ ALTER TABLE public.player_month_log ENABLE ROW LEVEL SECURITY;
 
 -- Public read policies
 DROP POLICY IF EXISTS "Enable read/write for own user" ON public.users;
-CREATE POLICY "Enable read/write for own user" ON public.users FOR ALL USING (auth.uid() = id);
+DROP POLICY IF EXISTS "users read own" ON public.users;
+CREATE POLICY "users read own" ON public.users FOR SELECT USING (auth.uid() = id);
+-- Profiles are provisioned by the signup trigger. Preserve identity and attendance.
+REVOKE INSERT, UPDATE, DELETE ON public.users FROM anon, authenticated;
 DROP POLICY IF EXISTS "Enable read for all" ON public.case_study;
 CREATE POLICY "Enable read for all" ON public.case_study FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Enable read for all" ON public.events;
-CREATE POLICY "Enable read for all" ON public.events FOR SELECT USING (true);
+CREATE POLICY "Enable read for all" ON public.events FOR SELECT
+USING (month <= (SELECT current_month FROM public.game_control WHERE id = 1));
 DROP POLICY IF EXISTS "Enable read for all" ON public.optional_choices;
 CREATE POLICY "Enable read for all" ON public.optional_choices FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Enable read for all" ON public.game_control;
@@ -549,10 +553,7 @@ GRANT EXECUTE ON FUNCTION public.sell_asset_atomic(UUID, TEXT, NUMERIC, INT, NUM
 -- COMPLETENESS (F-02): objects the backend depends on that used to live in
 -- separate SQL files. Folded in here so a FRESH INSTALL IS THIS ONE FILE, with
 -- no missing files or hidden manual steps. All statements are idempotent.
--- The standalone files (admin_setup.sql, idempotency_migration.sql,
--- supabase_signup_trigger.sql) are retained ONLY for retrofitting an older
--- live project and for the admin-granting data step; they are NOT needed for a
--- fresh install. See DEPLOY_FRESH.md §2.
+-- Historical standalone SQL must never be replayed after this file.
 -- ============================================================================
 
 -- ──── Admin allowlist (server-only; gates every admin route) ────
@@ -563,9 +564,7 @@ CREATE TABLE IF NOT EXISTS public.admins (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE public.admins ENABLE ROW LEVEL SECURITY;
--- (Grant a specific person admin AFTER install — see DEPLOY_FRESH.md §4a /
---  admin_setup.sql: insert their auth.users.id into public.admins.)
-
+-- Grant a specific admin after installation using DEPLOY_FRESH.md section 3.
 -- ──── Per-(user, month) action idempotency guard ────
 -- Backs buy-choice / relative-help claims (game_service.mark_action). Without
 -- this table those actions silently fail. RLS ON, no client policy (server-only).
@@ -686,10 +685,7 @@ BEGIN
             AND trait_key = s->'reveal'->>'trait_key') THEN
             RETURN row_to_json(v)::jsonb || jsonb_build_object('reveal_cost', 0);
         END IF;
-        IF (SELECT count(*) FROM public.player_spouse_reveals WHERE user_id = p_user_id) >= 3
-            THEN reveal_cost := 5000; END IF;
-        IF v.cash < reveal_cost THEN RAISE EXCEPTION 'INSUFFICIENT_CASH'; END IF;
-        d := d || jsonb_build_object('cash', -reveal_cost);
+        -- Compatibility only. All profiles are visible for free.
         INSERT INTO public.player_spouse_reveals(user_id, archetype_id, trait_key)
             VALUES(p_user_id, s->'reveal'->>'archetype_id', s->'reveal'->>'trait_key');
     END IF;
@@ -866,7 +862,9 @@ BEGIN
     END IF;
     PERFORM 1 FROM public.player_state ORDER BY user_id FOR UPDATE;
     SELECT count(*) INTO missing FROM public.users u
-        WHERE NOT EXISTS (SELECT 1 FROM public.admins a WHERE a.user_id = u.id)
+        -- Registration can race the first transition. Only Month 1 accepts entrants.
+        WHERE g.current_month = 1
+          AND NOT EXISTS (SELECT 1 FROM public.admins a WHERE a.user_id = u.id)
           AND NOT EXISTS (SELECT 1 FROM public.player_month_actions a
               WHERE a.user_id = u.id AND a.month = 0 AND a.action_key = 'absent')
           AND NOT EXISTS (SELECT 1 FROM public.player_state p WHERE p.user_id = u.id);
@@ -899,6 +897,9 @@ DECLARE g public.game_control%ROWTYPE; v public.player_state%ROWTYPE;
 BEGIN
     SELECT * INTO g FROM public.game_control WHERE id = 1 FOR SHARE;
     IF g.game_status != 'active' OR g.current_month != 1 THEN RAISE EXCEPTION 'TURN_NOT_PLAYABLE'; END IF;
+    IF EXISTS (SELECT 1 FROM public.player_month_actions
+            WHERE user_id = (p_state->>'user_id')::uuid AND month = 0 AND action_key = 'absent')
+        THEN RAISE EXCEPTION 'PLAYER_ABSENT'; END IF;
     INSERT INTO public.player_month_actions(user_id, month, action_key)
         VALUES ((p_state->>'user_id')::uuid, 1, 'alloc:1');
     INSERT INTO public.player_state
@@ -946,12 +947,140 @@ $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 REVOKE ALL ON FUNCTION public.finish_game_atomically(JSONB) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.finish_game_atomically(JSONB) TO service_role;
 
+-- Admin changes share the transition lock. Keep this journal across game resets.
+CREATE TABLE IF NOT EXISTS public.admin_history (
+    id bigserial PRIMARY KEY, actor uuid NOT NULL, operation text NOT NULL,
+    month integer NOT NULL, player_id uuid, details jsonb NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.admin_history ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.admin_history FROM anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_game_action(
+    p_actor uuid, p_action text, p_user uuid, p_data jsonb
+) RETURNS boolean LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+    g public.game_control%ROWTYPE;
+    v public.player_state%ROWTYPE;
+    debt numeric;
+    reduction numeric;
+    item record;
+    target integer;
+    log_data jsonb := p_data;
+BEGIN
+    SELECT * INTO STRICT g FROM public.game_control WHERE id = 1 FOR UPDATE;
+    IF g.game_status = 'processing' THEN RAISE EXCEPTION 'MONTH_BUSY'; END IF;
+    IF p_action IN ('reset','attendance') THEN
+        IF g.current_month <> 1 OR g.game_status <> 'active' THEN
+            RAISE EXCEPTION 'MONTH_ONE_ONLY';
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_user)
+           OR EXISTS (SELECT 1 FROM public.admins WHERE user_id = p_user)
+           THEN RAISE EXCEPTION 'INVALID_PLAYER'; END IF;
+    END IF;
+
+    IF p_action IN ('start','reset') THEN
+        IF p_action = 'reset' AND p_user IS NULL THEN RAISE EXCEPTION 'INVALID_PLAYER'; END IF;
+        IF p_action = 'start' AND p_user IS NOT NULL THEN RAISE EXCEPTION 'INVALID_PLAYER'; END IF;
+        DELETE FROM public.player_loans WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_sales WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_relative_score WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_relative_actions WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_month_log WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_month_actions WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_spouse_reveals WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_negotiations WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_month_allocations WHERE p_user IS NULL OR user_id = p_user;
+        DELETE FROM public.player_state WHERE p_user IS NULL OR user_id = p_user;
+        IF p_action = 'start' THEN
+            UPDATE public.game_control SET current_month = 1, game_status = 'active',
+                marriage_round_active = false, negotiation_enabled = false WHERE id = 1;
+        END IF;
+    ELSIF p_action = 'attendance' THEN
+        IF EXISTS (SELECT 1 FROM public.player_state WHERE user_id = p_user)
+            THEN RAISE EXCEPTION 'ALREADY_PLAYING'; END IF;
+        IF (p_data->>'absent')::boolean THEN
+            INSERT INTO public.player_month_actions(user_id, month, action_key)
+                VALUES (p_user, 0, 'absent') ON CONFLICT DO NOTHING;
+        ELSE
+            DELETE FROM public.player_month_actions
+                WHERE user_id = p_user AND month = 0 AND action_key = 'absent';
+        END IF;
+    ELSIF p_action = 'correct' THEN
+        SELECT * INTO v FROM public.player_state WHERE user_id = p_user FOR UPDATE;
+        IF NOT FOUND OR g.game_status <> 'active' OR v.month <> g.current_month
+           OR NOT (to_jsonb(v) @> (p_data->'expected'))
+           THEN RAISE EXCEPTION 'STALE_PLAYER'; END IF;
+        SELECT coalesce(sum(current_amount),0) INTO debt FROM public.player_loans
+            WHERE user_id = p_user AND status = 'active';
+        reduction := debt - (p_data->>'loans')::numeric;
+        IF reduction < 0 OR reduction > debt THEN RAISE EXCEPTION 'INVALID_DEBT'; END IF;
+        -- Match the normal oldest-first prepayment order, preserving loan terms.
+        FOR item IN SELECT id, current_amount FROM public.player_loans
+            WHERE user_id = p_user AND status = 'active' ORDER BY id FOR UPDATE
+        LOOP
+            EXIT WHEN reduction <= 0;
+            UPDATE public.player_loans SET current_amount = greatest(0,item.current_amount - reduction),
+                status = CASE WHEN item.current_amount <= reduction THEN 'paid' ELSE 'active' END
+            WHERE id = item.id;
+            reduction := reduction - item.current_amount;
+        END LOOP;
+        UPDATE public.player_state SET cash = (p_data->>'cash')::numeric,
+            stocks = (p_data->>'stocks')::numeric, gold = (p_data->>'gold')::numeric,
+            emergency_fund = (p_data->>'emergency_fund')::numeric,
+            loans = (p_data->>'loans')::numeric, net_worth = (p_data->>'net_worth')::numeric,
+            financial_health_score = (p_data->>'financial_health_score')::numeric,
+            risk_level = (p_data->>'risk_level')::integer WHERE user_id = p_user;
+        INSERT INTO public.player_month_log(user_id, month, starting_cash, ending_cash, net_worth, summary)
+            VALUES (p_user, g.current_month, v.cash, (p_data->>'cash')::numeric,
+                    (p_data->>'net_worth')::numeric, 'Admin correction by ' || p_actor);
+    ELSIF p_action = 'settings' THEN
+        UPDATE public.game_control SET
+            auto_events = coalesce((p_data->>'auto_events')::boolean, auto_events),
+            auto_market = coalesce((p_data->>'auto_market')::boolean, auto_market)
+        WHERE id = 1;
+    ELSIF p_action IN ('event','delete_event','market','delete_market') THEN
+        IF p_action = 'delete_event' THEN
+            SELECT month, to_jsonb(e) INTO STRICT target, log_data FROM public.events e
+                WHERE id = (p_data->>'id')::integer;
+        ELSE
+            target := (p_data->>'month')::integer;
+        END IF;
+        IF target NOT BETWEEN 2 AND 12 OR (g.game_status = 'active' AND target <= g.current_month)
+            THEN RAISE EXCEPTION 'ROUND_LOCKED'; END IF;
+        IF p_action = 'event' THEN
+            INSERT INTO public.events(month,event_name,event_type,category,impact_target,value,description)
+            VALUES (target,p_data->>'event_name',p_data->>'event_type',p_data->>'category',
+                    p_data->>'impact_target',(p_data->>'value')::numeric,p_data->>'description');
+        ELSIF p_action = 'delete_event' THEN
+            DELETE FROM public.events WHERE id = (p_data->>'id')::integer;
+        ELSIF p_action = 'market' THEN
+            INSERT INTO public.market_scenarios(month,name,reason,stock_pct,gold_pct,regime)
+            VALUES (target,p_data->>'name',p_data->>'reason',(p_data->>'stock_pct')::numeric,
+                    (p_data->>'gold_pct')::numeric,p_data->>'regime')
+            ON CONFLICT (month) DO UPDATE SET name = excluded.name, reason = excluded.reason,
+                stock_pct = excluded.stock_pct, gold_pct = excluded.gold_pct, regime = excluded.regime;
+        ELSE
+            DELETE FROM public.market_scenarios WHERE month = target;
+        END IF;
+    ELSIF p_action = 'end' THEN
+        IF g.game_status <> 'active' THEN RAISE EXCEPTION 'GAME_INACTIVE'; END IF;
+        UPDATE public.game_control SET game_status = 'ended' WHERE id = 1;
+    ELSE
+        RAISE EXCEPTION 'UNKNOWN_ACTION';
+    END IF;
+    INSERT INTO public.admin_history(actor,operation,month,player_id,details)
+        VALUES (p_actor,p_action,g.current_month,p_user,log_data);
+    RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.admin_game_action(uuid,text,uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_game_action(uuid,text,uuid,jsonb) TO service_role;
+
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;
+REVOKE ALL ON public.admin_history FROM anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+NOTIFY pgrst, 'reload schema';
 COMMIT;
--- creates every table, RPC, function, trigger, RLS policy, and grant the
--- backend requires. The only post-install step is granting a specific admin
--- (data, not schema) — see DEPLOY_FRESH.md §4a.
--- ============================================================================

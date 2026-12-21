@@ -1,5 +1,7 @@
 # Money Master — Controlled Implementation Report
 
+> Archived implementation report. Use [Project state](PROJECT_STATE.md) for current verification and [Fresh setup](DEPLOY_FRESH.md) for new installations.
+
 Date: 2026-10-21. Branch: `main`; working tree contains uncommitted changes. The checkout already contained workflow-audit edits before the investment work; those edits were preserved. No production database, deployment, secret, or environment file was accessed or changed.
 
 ## Result

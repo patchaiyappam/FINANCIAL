@@ -1,5 +1,7 @@
 # Money Master — Architecture Decision Record
 
+> Current schedule override — automatic marriage choice in Month 6, recurring household finances from Month 7 and one family function in Month 7. See [PRD](PRD.md) for the active rules. Earlier decisions below retain their original context.
+
 Status: Approved by product owner on 2026-07-11.
 These decisions are permanent unless explicitly superseded by a new approved ADR entry.
 

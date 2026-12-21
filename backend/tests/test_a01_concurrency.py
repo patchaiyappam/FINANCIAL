@@ -8,10 +8,7 @@
 # in-transaction idempotency claim: N threads with the SAME action_key => exactly
 # one applies.
 #
-# It is SKIPPED automatically if `pgserver`/`psycopg` are not installed, so the
-# normal unit suite still runs everywhere. To run it:
-#     pip install pgserver "psycopg[binary]"
-#     python -m unittest tests.test_a01_concurrency -v
+# See README.md for the Windows and pgserver test dependencies.
 #
 # NOTE: this validates the DB function's serialisation directly. It does not spin
 # up Flask; the routes call this exact function, so the guarantee carries through.
@@ -22,10 +19,21 @@ import threading
 import unittest
 
 try:
-    import pgserver
-    import psycopg
+    if os.name == 'nt':
+        from windows_test_server import BIN, WindowsTestServer as get_server, connect
+        if not (BIN / 'pg_ctl.exe').is_file():
+            raise FileNotFoundError(BIN)
+    else:
+        from pgserver import get_server
+        import psycopg
+        from contextlib import contextmanager
+
+        @contextmanager
+        def connect(uri, *, autocommit):
+            with psycopg.connect(uri, autocommit=autocommit) as db, db.cursor() as cursor:
+                yield cursor
     _HAVE_PG = True
-except Exception:
+except (ImportError, FileNotFoundError):
     _HAVE_PG = False
 
 MIGRATION = os.path.join(os.path.dirname(__file__), "..", "..",
@@ -41,34 +49,30 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';
 _UID = '11111111-1111-1111-1111-111111111111'
 
 
-@unittest.skipUnless(_HAVE_PG, "pgserver/psycopg not installed")
+@unittest.skipUnless(_HAVE_PG, "local PostgreSQL test dependencies not installed")
 class TestA01Concurrency(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import tempfile
-        cls._dir = tempfile.mkdtemp()
-        cls.srv = pgserver.get_server(cls._dir)
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.srv = get_server(tmp.name)
+        cls.addClassCleanup(cls.srv.cleanup)
         cls.uri = cls.srv.get_uri()
-        with psycopg.connect(cls.uri, autocommit=True) as c:
+        with connect(cls.uri, autocommit=True) as c:
             c.execute(_SCHEMA)
-            c.execute(open(MIGRATION, encoding="utf-8").read())
-
-    @classmethod
-    def tearDownClass(cls):
-        try:
-            cls.srv.cleanup()
-        except Exception:
-            pass
+            with open(MIGRATION, encoding="utf-8") as sql:
+                c.execute(sql.read())
 
     def _reset(self, cash):
-        with psycopg.connect(self.uri, autocommit=True) as c:
+        with connect(self.uri, autocommit=True) as c:
             c.execute("DELETE FROM player_month_actions; DELETE FROM player_loans; DELETE FROM player_state;")
             c.execute("INSERT INTO auth.users(id,email) VALUES (%s, %s) ON CONFLICT DO NOTHING", (_UID, "test@local"))
             c.execute("UPDATE game_control SET current_month=1, game_status='active' WHERE id=1")
             c.execute("INSERT INTO player_state(user_id,cash,net_worth) VALUES (%s,%s,%s)", (_UID, cash, cash))
 
     def _call(self, deltas=None, action_key=None, require_cash=None):
-        with psycopg.connect(self.uri, autocommit=True) as c:
+        with connect(self.uri, autocommit=True) as c:
             c.execute(
                 "SELECT public.player_apply_atomic(%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb)",
                 (_UID, 1, action_key, require_cash, json.dumps(deltas or {}), json.dumps({}),
@@ -76,8 +80,9 @@ class TestA01Concurrency(unittest.TestCase):
             )
 
     def _cash_loans_stocks(self):
-        with psycopg.connect(self.uri, autocommit=True) as c:
-            return c.execute("SELECT cash,loans,stocks FROM player_state WHERE user_id=%s", (_UID,)).fetchone()
+        with connect(self.uri, autocommit=True) as c:
+            c.execute("SELECT cash,loans,stocks FROM player_state WHERE user_id=%s", (_UID,))
+            return c.fetchone()
 
     def test_no_lost_update_under_concurrency(self):
         A, B, M, N = 5000, 3000, 40, 40

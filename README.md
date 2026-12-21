@@ -23,20 +23,21 @@ fees and maturity, and quotes exact sale fees before confirmation. Product rules
 and assumptions are documented in [INVESTMENT_RULES.md](INVESTMENT_RULES.md).
 The Investment Horizon Lab is a separate illustrative 1-20 year SIP projection;
 it does not extend the 12-month leaderboard.
-The administrator cannot advance until every player is ready. Registered non-admin users who have
-not completed their initial allocation are counted as unready.
 
-Marriage is available in Month 4 when the administrator opens the round.
-Players reveal candidates and select a spouse or stay single. Wedding cost is
-Rs25,000. Three reveals are free; additional distinct reveals cost Rs5,000.
-Spouse income, assets, expenses, satisfaction and negotiated household changes
-remain on the player's existing state. Month 6 uses the family festival proposal.
-Later conversations use authored proposals or built-in defaults. AI interprets
-and narrates; the deterministic evaluator decides all financial effects.
+In Month 1, open **Players → Player Roster** and mark absent anyone who
+hasn't started and won't attend. You can restore them before Month 2. Each
+participating player must lock every turn. A new game clears attendance.
 
-Optional choices and relative-help APIs remain implemented. Optional choices
-stay hidden in the player interface, following the organizer's recorded
-2026-07-24 decision. This repair does not reactivate them.
+- **Month 6 · Marriage** opens automatically. The family introduces six
+  candidates with visible finances. Choose one or stay single before locking.
+  Marriage costs ₹25,000 cash and immediately adds the spouse's assets and debt.
+- **Month 7 · Family function** opens automatically for married players.
+  Spouse income and expenses start in this same game and recur through Month 12.
+  Open **Discuss the budget**, review the interpretation and confirm a decision.
+  A refusal is valid. Single players skip the conversation.
+
+The retired optional purchase and relative-help actions are disabled.
+The leaderboard displays the highest 50 scores.
 
 ## Monthly processing
 
@@ -68,12 +69,12 @@ End Game control remains available.
 upgrade path. It includes investment portfolio storage, transaction functions,
 grants and policies. Install it as the database owner in a staging copy first.
 Do not apply the standalone investment migration contained in the supplied
-archive; it replaces older transaction functions. Local tests cover
-fresh installation and repeat installation; this work did not inspect or change
-hosted data.
+archive because it replaces older transaction functions. Local tests cover
+fresh installation and repeat installation. See [project state](PROJECT_STATE.md)
+for hosted checks.
 
 Use a backup and a staging copy before applying to a live installation with
-custom changes. This work has not inspected or upgraded the live database.
+custom changes.
 
 Do not replay historical migration or repair files after this upgrade. Their older
 function definitions can restore obsolete transaction signatures. They remain as
@@ -91,7 +92,8 @@ before using it on a staging game. Market scenarios remain admin-authored.
 ## Running locally
 
 Set `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` in `backend/.env` for the intended
-development database. Set the Supabase URL and public anon key in
+development database. Only the backend may use the secret key.
+Set the Supabase URL and publishable key in
 `frontend/js/config.js` to that same project, then run:
 
 ```powershell
@@ -124,9 +126,26 @@ npm install --prefix .test-runtime --no-audit --no-fund @electric-sql/pglite@0.3
 
 The API tests use the real Flask routes and canonical SQL with test-only
 authentication and offline AI. They never connect to the configured Supabase.
-PGlite runs PostgreSQL in WebAssembly; it is not a substitute for native
-multi-client concurrency or deployed Supabase/Auth/PostgREST verification.
-Native concurrency tests require `pgserver` and `psycopg` on a supported host.
+PGlite uses WebAssembly. Hosted authentication and network access need separate testing.
+For native concurrency tests install `psycopg[binary]` and `pgserver` on a
+supported Unix host. On Windows use these isolated test dependencies from the
+repository root with the project Python environment active.
+
+```powershell
+npm.cmd install --prefix .test-runtime/native-pg --ignore-scripts @embedded-postgres/windows-x64
+python -m pip install --target .test-runtime/native-pg pg8000
+$env:PYTHONPATH = (Resolve-Path '.test-runtime/native-pg').Path
+python -m unittest discover -s backend/tests -v
+```
+
+Run the isolated browser checks from the repository root with Chrome installed.
+
+```powershell
+npm.cmd install --prefix .test-runtime playwright
+$env:PLAYWRIGHT_MODULE = (Resolve-Path '.test-runtime/node_modules/playwright').Path
+node backend/tests/family_offers_ui.cjs
+node backend/tests/admin_flow_ui.cjs
+```
 
 Run the deterministic baseline, event-pack and four investment-strategy
 12-month comparisons with:
@@ -135,5 +154,5 @@ Run the deterministic baseline, event-pack and four investment-strategy
 python backend/tools/strategy_simulation.py --output .test-runtime/strategies.json
 ```
 
-See `IMPLEMENTATION_PLAN.md` for the dependency map and
-`IMPLEMENTATION_REPORT.md` for results, changed files and remaining checks.
+See [Project state](PROJECT_STATE.md) for test coverage, [Fresh deployment](DEPLOY_FRESH.md)
+for the new database and [Runbook](RUNBOOK.md) for recovery during an event.

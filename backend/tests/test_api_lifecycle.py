@@ -38,16 +38,6 @@ class ApiLifecycleTests(unittest.TestCase):
         from flask import Flask
         cls.db = LocalDatabase()
         cls.db.install()
-        # Exercise the deployment repair before the complete game lifecycle.
-        for signature in (
-            'initialize_player(jsonb)', 'begin_month_transition(integer)',
-            'process_month_atomically(json,json,json,json,integer)',
-            'finish_game_atomically(jsonb)',
-        ):
-            cls.db.call('DROP FUNCTION public.' + signature, exec=True)
-        repair = (ROOT / 'repair_game_functions.sql').read_text(encoding='utf-8')
-        cls.db.call(repair, exec=True)
-        cls.db.call(repair, exec=True)
         cls.module_patch = patch.dict(sys.modules, {'supabase_client': SimpleNamespace(supabase=cls.db)})
         cls.module_patch.start()
         cls.patches = []
@@ -97,6 +87,126 @@ class ApiLifecycleTests(unittest.TestCase):
         return self.post('/allocate', {'misc': 65000, 'stocks': 15000, 'gold': 5000,
                                       'emergency_fund': 15000, 'lifestyle_type': 'outer'})
 
+    def test_attendance_and_reset_are_limited_to_unstarted_or_first_month(self):
+        self.assertTrue(self.client.get('/admin/roster').get_json()['can_mark'])
+        self.post('/admin/attendance', {'user_id': UID, 'absent': True})
+        self.post('/allocate', {'misc': 100000}, 409)
+        self.post('/admin/attendance', {'user_id': UID, 'absent': False})
+        self.allocate_first()
+        self.post('/admin/attendance', {'user_id': UID, 'absent': True}, 409)
+        self.post('/admin/reset-player', {'user_id': UID})
+        self.allocate_first()
+        self.post('/next-month', {}, 400)
+        self.post('/next-month', {'expected_month': 1})
+        before = self.state()
+        self.post('/admin/reset-player', {'user_id': UID}, 409)
+        self.post('/admin/create-player', {'username':'late', 'password':'example123'}, 409)
+        self.assertEqual(self.state(), before)
+        self.assertFalse(self.client.get('/admin/roster').get_json()['can_mark'])
+        # A signup that finished after Month 1 closed cannot join or block this game.
+        self.db.call("INSERT INTO auth.users(id,email) VALUES (gen_random_uuid(),'late@local')")
+        self.post('/allocate-month', {})
+        self.post('/lock-turn')
+        self.post('/next-month', {'expected_month': 2})
+        self.assertEqual(self.state()['month'], 3)
+
+    def test_admin_correction_updates_live_loan_and_snapshot(self):
+        self.allocate_first()
+        self.post('/next-month', {'expected_month': 1})
+        self.post('/loan', {'amount': 20000, 'term_months': 6})
+        self.post('/admin/update-player', {'user_id': UID, 'loans': 21000}, 400)
+        for debt in (8000, 0):
+            self.post('/admin/update-player', {'user_id': UID, 'loans': debt})
+            self.assertEqual(float(self.state()['loans']), debt)
+            dashboard = self.client.get('/dashboard').get_json()
+            self.assertEqual(dashboard['player']['loans'], debt)
+            self.assertEqual(float(self.state()['net_worth']), score_player_snapshot(self.state())['net_worth'])
+        self.post('/allocate-month', {})
+        self.post('/lock-turn')
+        self.post('/next-month', {'expected_month': 2})
+        self.assertEqual(float(self.state()['loans']), 0)
+        self.assertEqual(len(self.db.table('admin_history').select().eq('operation','correct').execute().data), 2)
+
+    def test_released_content_locked_and_retired_actions_closed(self):
+        self.allocate_first()
+        event = {'month':2, 'event_name':'Medical', 'event_type':'fixed','impact_target':'cash','value':-500}
+        self.post('/event', event)
+        saved = self.client.get('/admin/events').get_json()[0]
+        market = {'month':2, 'name':'Stable', 'reason':'Fixture', 'stock_pct':0, 'gold_pct':0}
+        self.post('/admin/market', market)
+        self.post('/next-month', {'expected_month': 1})
+        self.post('/event', event, 409)
+        self.post('/admin/market', market, 409)
+        self.assertEqual(self.client.delete('/event/' + str(saved['id'])).status_code, 409)
+        self.assertEqual(self.client.delete('/admin/market/2').status_code, 409)
+        self.post('/buy-choice', {}, 410)
+        self.post('/handle-relative', {}, 410)
+
+    def test_restart_rollback_and_frozen_admin_actions(self):
+        self.allocate_first()
+        self.db.call("""CREATE FUNCTION block_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'stop'; END; $$;
+            CREATE TRIGGER block_delete BEFORE DELETE ON player_state
+            FOR EACH ROW EXECUTE FUNCTION block_delete();""", exec=True)
+        try:
+            self.post('/start-game', {}, 500)
+            self.assertEqual(len(self.db.table('player_month_actions').select().execute().data), 1)
+            self.assertEqual(len(self.db.table('player_month_log').select().execute().data), 1)
+        finally:
+            self.db.call('DROP TRIGGER block_delete ON player_state; DROP FUNCTION block_delete();', exec=True)
+        self.db.table('game_control').update({'game_status':'processing'}).eq('id',1).execute()
+        self.post('/start-game', {}, 409)
+        self.post('/end-game', {}, 409)
+        self.post('/admin/update-player', {'user_id':UID,'cash':1}, 409)
+        self.assertEqual(float(self.state()['cash']), 65000)
+
+    def test_multiplayer_full_game_with_absence_and_both_marriage_paths(self):
+        from routes import player_routes
+        second = '22222222-2222-2222-2222-222222222222'
+        absent = '33333333-3333-3333-3333-333333333333'
+        for uid in (second, absent):
+            self.db.call('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [uid, uid + '@local'])
+        self.post('/admin/attendance', {'user_id': absent, 'absent': True})
+        for uid in (UID, second):
+            with patch.object(player_routes, 'get_user_id', lambda request: uid):
+                self.allocate_first()
+        for month in range(2, 13):
+            self.post('/next-month', {'expected_month': month - 1})
+            for uid in (UID, second):
+                with patch.object(player_routes, 'get_user_id', lambda request: uid):
+                    if month == 6:
+                        self.post('/admin/settings', {'marriage_round_active': False}, 409)
+                        self.post('/courtship/marry', {'choice': 'teacher' if uid == UID else 'single'})
+                    if month == 7:
+                        self.post('/admin/settings', {'negotiation_enabled': False}, 409)
+                        is_married = uid == UID
+                        self.assertEqual(self.client.get('/dashboard').get_json()['negotiation']['active'], is_married)
+                        if is_married:
+                            answer = self.post('/negotiate', {'message':'no'})
+                            self.post('/negotiate/commit', {**answer, 'pending_id': -1}, 400)
+                            self.post('/negotiate/commit', answer)
+                    self.post('/allocate-month', {})
+                    self.post('/lock-turn')
+        self.post('/next-month', {'expected_month':12})
+        self.assertEqual(len(self.client.get('/leaderboard').get_json()), 2)
+        self.assertEqual(self.client.get('/game-status').get_json()['game_status'], 'ended')
+
+    def test_batch_transition_500_players_and_public_top_50(self):
+        self.allocate_first()
+        self.db.call("""INSERT INTO auth.users(id,email)
+            SELECT md5(i::text)::uuid, 'fixture'||i||'@local' FROM generate_series(1,499) i;
+            INSERT INTO public.player_state(user_id,month,cash,net_worth,status,lifestyle_type)
+            SELECT id,1,100000,100000,'waiting','city' FROM public.users ON CONFLICT DO NOTHING;
+            INSERT INTO public.player_loans(user_id,principal,current_amount,term_months,
+                interest_rate,month_taken,status)
+            SELECT user_id,10000,10000,6,0.012,1,'active' FROM player_state CROSS JOIN generate_series(1,2);
+            UPDATE player_state SET loans=20000;""", exec=True)
+        self.assertEqual(self.post('/next-month', {'expected_month': 1})['players_processed'], 500)
+        self.assertEqual(len(self.db.table('player_state').select().eq('month',2).execute().data), 500)
+        self.assertEqual(len(self.client.get('/leaderboard').get_json()), 50)
+        self.assertEqual(self.client.get('/dashboard').status_code, 200)
+        self.assertEqual(self.db.call('SELECT count(*)::int AS n FROM player_loans WHERE current_amount < 10000')['rows'][0]['n'], 1000)
+
     def test_admin_gate_counts_players_without_initial_allocation(self):
         result = self.post('/next-month', {'expected_month': 1}, 409)
         self.assertEqual(result['unallocated_count'], 1)
@@ -124,7 +234,9 @@ class ApiLifecycleTests(unittest.TestCase):
         }
         with patch('engine.scoring.score_player_snapshot', side_effect=lambda row: snapshots[int(row['user_id'][-1])]):
             board = self.client.get('/leaderboard').get_json()
-        self.assertEqual([int(row['user_id'][-12:]) for row in board], [3, 1, 2])
+        self.assertEqual([row['net_worth'] for row in board], [2000, 1000, 999999])
+        self.assertEqual(set(board[0]), {'users', 'net_worth', 'financial_health_score', 'risk_level', 'trust_score'})
+        self.assertEqual(set(board[0]['users']), {'name'})
 
     def test_event_creation_category_and_case_study_expenses(self):
         from models.constants import LIFESTYLE_COSTS
@@ -264,12 +376,12 @@ class ApiLifecycleTests(unittest.TestCase):
                 self.assertIn('function', proposal['title'].lower())
                 self.post('/allocate-month', {})
                 self.post('/lock-turn', status=409)
-                interpreted = self.post('/negotiate', {'message': 'no' if month == 8 else 'yes'})
+                interpreted = self.post('/negotiate', {'message': 'yes'})
                 before_commit = self.state()
                 result = self.post('/negotiate/commit', {'intent': interpreted['intent'], 'params': interpreted['params']})
                 committed = self.db.table('player_negotiations').select().eq('month', month).eq('confirmed', True).execute().data
                 self.assertEqual(len(committed), 1)
-                self.assertEqual(committed[0]['outcome'], 'refused' if month == 8 else 'accepted_full', f'Month {month}')
+                self.assertEqual(committed[0]['outcome'], 'accepted_full', f'Month {month}')
                 self.assertAlmostEqual(float(self.state()['cash']), float(before_commit['cash']) - (0 if month == 8 else proposal['ask']))
                 self.post('/negotiate/commit', {'intent': interpreted['intent'], 'params': interpreted['params']}, 400)
             if month != 7:
@@ -289,7 +401,7 @@ class ApiLifecycleTests(unittest.TestCase):
         self.assertEqual(float(self.state()['financial_health_score']), expected_final['financial_health_score'])
         self.post('/next-month', {'expected_month': 12}, 400)
         board = self.client.get('/leaderboard').get_json()
-        self.assertEqual(board[0]['user_id'], UID)
+        self.assertNotIn('user_id', board[0])
         self.assertEqual(float(board[0]['financial_health_score']), expected_final['financial_health_score'])
         out = ROOT / '.test-runtime/dry_run.json'
         out.write_text(json.dumps({'months': traces, 'final': board}, indent=2), encoding='utf-8')

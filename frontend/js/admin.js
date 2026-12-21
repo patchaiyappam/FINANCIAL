@@ -2,10 +2,7 @@
 // ADMIN PANEL — Game control, event management, leaderboard
 // ============================================================================
 
-// Escape user-controlled strings before inserting into innerHTML. Player names
-// (public.users.name) are editable by the logged-in student via RLS, so they
-// must be treated as untrusted when rendered. Prevents stored XSS in the admin
-// standings. Security hardening only — legitimate names render identically.
+// Treat player names and other submitted values as untrusted text.
 function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => (
         { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -17,7 +14,7 @@ function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast-glass toast-${type}`;
     const icons = { error: 'fa-circle-xmark', success: 'fa-circle-check', info: 'fa-circle-info' };
-    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${message}</span>`;
+    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${escapeHtml(message)}</span>`;
     container.appendChild(toast);
     setTimeout(() => {
         toast.style.opacity = '0';
@@ -71,7 +68,8 @@ async function adminFetch(url, options = {}, _retried = false) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    let currentServerMonth = 1;
+    let currentServerMonth = null;
+    let currentStatus = null;
 
     // ── Page gate: must be a signed-in admin (adminFetch redirects otherwise) ──
     adminFetch(`${API_BASE_URL}/admin/me`).catch(() => {});
@@ -92,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await res.json();
             const players = data.players || [];
             box.innerHTML = players.length
-                ? renderPlayersTable(players)
+                ? renderPlayersTable(players, data.game)
                 : '<p style="color:var(--text-muted); font-size:0.85rem; padding:1rem;">No players have joined yet.</p>';
         } catch (e) {
             box.innerHTML = '<p style="color:var(--accent-rose); font-size:0.85rem; padding:1rem;">Failed to load players.</p>';
@@ -111,11 +109,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 const badge = data.game_status === 'active'
                     ? `<span style="color: var(--accent-emerald);">● ACTIVE</span>`
                     : data.game_status === 'ended'
-                        ? `<span style="color: var(--accent-rose);">■ ENDED</span>`
-                        : `<span style="color: var(--accent-amber);">◌ WAITING</span>`;
+                        ? '<span style="color: var(--accent-rose);">■ ENDED</span>'
+                        : data.game_status === 'processing'
+                            ? '<span>Processing…</span>'
+                            : '<span style="color: var(--accent-amber);">◌ WAITING</span>';
                 document.getElementById('gameStatusLabel').innerHTML =
                     `${badge} — Month ${data.current_month} of 12`;
-                currentServerMonth = data.current_month;
+                if (currentServerMonth !== data.current_month || currentStatus !== data.game_status) {
+                    const firstPoll = currentServerMonth === null;
+                    currentServerMonth = data.current_month;
+                    currentStatus = data.game_status;
+                    const next = currentStatus === 'active' ? currentServerMonth + 1 : 2;
+                    for (const id of ['evMonth', 'mktMonth']) {
+                        const field = document.getElementById(id);
+                        field.min = next;
+                        if (Number(field.value) < next) field.value = next <= 12 ? next : '';
+                    }
+                    document.getElementById('eventForm').querySelector('button[type=submit]').disabled = next > 12;
+                    document.getElementById('mktSave').disabled = next > 12;
+                    if (!firstPoll) {
+                        loadPlayers();
+                        window._reloadRoster?.();
+                        loadMarket();
+                    }
+                    loadEvents();
+                }
             }
         } catch (e) { console.error('Status poll failed', e); }
     }
@@ -132,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showSystemLog(data.message || data.error, res.ok ? 'success' : 'danger');
             showToast(res.ok ? 'Game started!' : 'Failed', res.ok ? 'success' : 'error');
             tickStatus();
-            await loadLeaderboard();
+            await Promise.all([loadLeaderboard(), loadPlayers(), window._reloadRoster?.(), loadEvents()]);
         } catch (e) {
             showToast('Error starting game', 'error');
         }
@@ -161,7 +179,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const box = document.getElementById('eventResults');
                     box.innerHTML = `<strong style="color: var(--accent-primary);">📊 Events this round:</strong>\n` +
                         data.event_details.map(e =>
-                            `  [${e.category || 'event'}] ${e.event} (value: ${e.value})`
+                            `  [${escapeHtml(e.category || 'event')}] ${escapeHtml(e.event)} (value: ${e.value})`
                         ).join('\n');
                     box.style.display = 'block';
                 }
@@ -186,7 +204,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const res = await adminFetch(`${API_BASE_URL}/end-game`, { method: 'POST' });
             const data = await res.json();
-            showSystemLog(data.message, res.ok ? 'success' : 'danger');
+            showSystemLog(data.message || data.error, res.ok ? 'success' : 'danger');
             tickStatus();
         } catch (e) {
             showToast('Error ending game', 'error');
@@ -196,7 +214,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Load Events List ──
     async function loadEvents() {
         try {
-            const { data, error } = await window.supabase.from('events').select('*').order('month');
+            const res = await adminFetch(API_BASE_URL + '/admin/events');
+            if (!res.ok) throw new Error('Events unavailable');
+            const data = await res.json();
             const list = document.getElementById('eventList');
             if (!data || data.length === 0) {
                 list.innerHTML = '<p style="color: var(--text-muted); font-size: 0.85rem;">No events added yet.</p>';
@@ -206,12 +226,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="event-chip">
                     <span style="color: var(--text-secondary);">
                         <strong style="color: var(--text-primary);">M${ev.month}</strong>
-                        ${ev.event_name}
-                        <span style="color: var(--text-muted);">(${ev.event_type} / ${ev.impact_target}: ${ev.value})</span>
+                        ${escapeHtml(ev.event_name)}
+                        <span style="color: var(--text-muted);">(${ev.event_type} / ${escapeHtml(ev.impact_target)}: ${ev.value})</span>
                     </span>
-                    <button onclick="delEvent(${ev.id})" style="background: none; border: none; color: var(--accent-rose); cursor: pointer; font-size: 0.75rem; padding: 0.2rem 0.4rem;">
-                        <i class="fa-solid fa-times"></i>
-                    </button>
+                    ${currentStatus === 'active' && ev.month <= currentServerMonth
+                        ? '<span>Released</span>'
+                        : `<button aria-label="Delete event" onclick="delEvent(${ev.id})" class="btn-ghost">Delete</button>`}
                 </div>
             `).join('');
         } catch (e) { console.error('Events load failed', e); }
@@ -237,7 +257,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="lb-row">
                         <span style="color: var(--text-muted); font-family: var(--font-mono); font-size:0.85rem;">${idx + 1}</span>
                         <span style="font-weight: 600;">${trophy}${name}</span>
-                        <span style="color: var(--accent-emerald); font-family: var(--font-mono); font-size: 0.9rem;">${formatINR(row.net_worth)}</span>
+                        <span style="color: var(--accent-emerald); font-family: var(--font-mono); font-size: 0.9rem;">${Number(row.financial_health_score).toFixed(1)} pts · ${formatINR(row.net_worth)}</span>
                     </div>
                 `;
             }).join('');
@@ -270,63 +290,27 @@ document.addEventListener('DOMContentLoaded', () => {
             e.target.reset();
             await loadEvents();
         } else {
-            showToast('Failed to add event', 'error');
+            showToast((await res.json()).error || 'Failed to add event', 'error');
         }
     });
 
-    // ── Choice Form Submit ──
-    document.getElementById('choiceForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const payload = {
-            month: parseInt(document.getElementById('optMonth').value),
-            name: document.getElementById('optName').value,
-            cost: parseFloat(document.getElementById('optCost').value),
-            risk_type: document.getElementById('optRisk').value,
-            reward_type: document.getElementById('optRewardType').value,
-            probability: parseInt(document.getElementById('optProb').value),
-            reward_value: parseFloat(document.getElementById('optVal').value)
-        };
-
-        const res = await adminFetch(`${API_BASE_URL}/choice-admin`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-            showToast(`Choice "${payload.name}" added for Month ${payload.month}`, 'success');
-            e.target.reset();
-        } else {
-            showToast('Failed to add choice', 'error');
-        }
-    });
+    window.delEvent = async function(id) {
+        const res = await adminFetch(API_BASE_URL + '/event/' + id, { method: 'DELETE' });
+        if (!res.ok) return showToast((await res.json()).error, 'error');
+        await loadEvents();
+    };
 
     document.getElementById('refreshLeaderboardBtn').addEventListener('click', loadLeaderboard);
 
-    // Init
-    loadEvents();
+    window._reloadLeaderboard = loadLeaderboard;
     loadLeaderboard();
 });
 
-// ── Delete Event (global) ──
-window.delEvent = async function(id) {
-    const res = await adminFetch(`${API_BASE_URL}/event/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-        // Reload events list
-        const { data } = await window.supabase.from('events').select('*').order('month');
-        const list = document.getElementById('eventList');
-        document.getElementById('eventList').innerHTML = '';
-        // Trigger refresh without page reload
-        const event = new Event('submit');
-        document.getElementById('eventList').dispatchEvent(event);
-        window.location.reload();
-    }
-};
 
 // ============================================================================
 // PLAYERS — editable table + save/reset (all via the admin-gated backend)
 // ============================================================================
-function renderPlayersTable(players) {
+function renderPlayersTable(players, game) {
     const num = (v) => (v == null ? 0 : v);
     const field = (key, uid, val) =>
         `<input class="input-glass" style="padding:0.3rem 0.4rem; font-size:0.8rem; width:92px;" type="number" id="${key}_${uid}" value="${num(val)}">`;
@@ -335,12 +319,14 @@ function renderPlayersTable(players) {
         const uid = p.user_id;
         const name = (p.users && p.users.name) || 'Player';
         const email = (p.users && p.users.email) || '';
-        const safeName = name.replace(/'/g, '');
+        const original = {month: p.month};
+        for (const key of ['cash','stocks','gold','emergency_fund','loans']) original[key] = Number(p[key]);
+        const canReset = game.game_status === 'active' && game.current_month === 1;
         return `
         <tr style="border-bottom:1px solid rgba(59,130,246,0.10);">
             <td style="padding:0.5rem; min-width:150px;">
-                <div style="font-weight:600; font-size:0.85rem;">${name}</div>
-                <div style="color:var(--text-muted); font-size:0.72rem;">${email}</div>
+                <div style="font-weight:600; font-size:0.85rem;">${escapeHtml(name)}</div>
+                <div style="color:var(--text-muted); font-size:0.72rem;">${escapeHtml(email)}</div>
             </td>
             <td style="padding:0.5rem; text-align:center; font-size:0.8rem;">M${num(p.month)}</td>
             <td style="padding:0.4rem;">${field('cash', uid, p.cash)}</td>
@@ -348,26 +334,12 @@ function renderPlayersTable(players) {
             <td style="padding:0.4rem;">${field('gold', uid, p.gold)}</td>
             <td style="padding:0.4rem;">${field('emergency_fund', uid, p.emergency_fund)}</td>
             <td style="padding:0.4rem;">${field('loans', uid, p.loans)}</td>
-            <td style="padding:0.4rem;">
-                <select class="input-glass" style="padding:0.3rem 0.4rem; font-size:0.8rem;" id="spouse_archetype_${uid}">
-                    <option value="" ${p.spouse_archetype === null || p.spouse_archetype === '' ? 'selected' : ''}>none</option>
-                    <option value="single" ${p.spouse_archetype === 'single' ? 'selected' : ''}>single</option>
-                    <option value="saver" ${p.spouse_archetype === 'saver' ? 'selected' : ''}>saver</option>
-                    <option value="earner" ${p.spouse_archetype === 'earner' ? 'selected' : ''}>earner</option>
-                    <option value="investor" ${p.spouse_archetype === 'investor' ? 'selected' : ''}>investor</option>
-                    <option value="anchor" ${p.spouse_archetype === 'anchor' ? 'selected' : ''}>anchor</option>
-                </select>
-            </td>
-            <td style="padding:0.4rem;">
-                <select class="input-glass" style="padding:0.3rem 0.4rem; font-size:0.8rem;" id="status_${uid}">
-                    <option value="active" ${p.status === 'active' ? 'selected' : ''}>active</option>
-                    <option value="waiting" ${p.status === 'waiting' ? 'selected' : ''}>waiting</option>
-                </select>
-            </td>
+            <td>${escapeHtml(p.spouse_archetype || 'Undecided')}</td>
+            <td>${p.status === 'waiting' ? 'Locked' : 'Playing'}</td>
             <td style="padding:0.5rem; text-align:right; color:var(--accent-emerald); font-family:var(--font-mono); font-size:0.82rem;">${formatINR(p.net_worth)}</td>
             <td style="padding:0.4rem; white-space:nowrap;">
-                <button class="btn-glow" style="padding:0.3rem 0.6rem; font-size:0.75rem; border:none; cursor:pointer;" onclick="savePlayer('${uid}')">Save</button>
-                <button class="btn-glow-danger" style="padding:0.3rem 0.6rem; font-size:0.75rem; border:none; cursor:pointer;" onclick="resetPlayer('${uid}','${safeName}')">Reset</button>
+                <button class="btn-glow" data-original='${JSON.stringify(original)}' onclick="savePlayer('${uid}', this)" ${game.game_status !== 'active' ? 'disabled' : ''}>Save</button>
+                ${canReset ? `<button class="btn-glow-danger" onclick="resetPlayer('${uid}')">Reset</button>` : ''}
             </td>
         </tr>`;
     };
@@ -393,22 +365,19 @@ function renderPlayersTable(players) {
     </table>`;
 }
 
-window.savePlayer = async function (uid) {
+window.savePlayer = async function (uid, button) {
     const val = (k) => { const el = document.getElementById(`${k}_${uid}`); return el ? el.value : undefined; };
-    const statusEl = document.getElementById(`status_${uid}`);
-    const spouseEl = document.getElementById(`spouse_archetype_${uid}`);
     const payload = {
         user_id: uid,
         cash: val('cash'), stocks: val('stocks'), gold: val('gold'),
         emergency_fund: val('emergency_fund'), loans: val('loans'),
-        status: statusEl ? statusEl.value : undefined,
-        spouse_archetype: spouseEl ? (spouseEl.value || null) : null
+        original: JSON.parse(button.dataset.original)
     };
     const res = await adminFetch(`${API_BASE_URL}/admin/update-player`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) { showToast('Player updated', 'success'); if (window._reloadPlayers) window._reloadPlayers(); }
+    if (res.ok) { showToast('Player updated', 'success'); window._reloadPlayers?.(); window._reloadLeaderboard?.(); }
     else showToast(data.error || 'Update failed', 'error');
 };
 
@@ -418,7 +387,7 @@ window.resetPlayer = async function (uid, name) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid })
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) { showToast('Player reset', 'success'); if (window._reloadPlayers) window._reloadPlayers(); }
+    if (res.ok) { showToast('Player reset', 'success'); window._reloadPlayers?.(); window._reloadRoster?.(); window._reloadLeaderboard?.(); }
     else showToast(data.error || 'Reset failed', 'error');
 };
 
@@ -485,6 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td style="padding:0.5rem; font-weight:600;">${escapeHtml(p.username)}</td>
                     <td style="padding:0.5rem;">${escapeHtml(p.name)}</td>
                     <td style="padding:0.5rem;">${badge}</td>
+                    <td>${data.can_mark && !p.played ? `<button class="btn-ghost" data-player="${p.user_id}" data-absent="${!p.absent}">${p.absent ? 'Restore' : 'Mark absent'}</button>` : ''}</td>
                 </tr>`;
             }).join('');
             box.innerHTML = `<table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
@@ -492,11 +462,30 @@ document.addEventListener('DOMContentLoaded', () => {
                     <th style="text-align:left; padding:0.5rem;">Username</th>
                     <th style="text-align:left; padding:0.5rem;">Name</th>
                     <th style="text-align:left; padding:0.5rem;">Status</th>
+                    <th style="text-align:left; padding:0.5rem;">Attendance</th>
                 </tr></thead><tbody>${rows}</tbody></table>`;
         } catch (e) {
             box.innerHTML = '<p style="color:var(--accent-rose); font-size:0.85rem; padding:1rem;">Failed to load roster.</p>';
         }
     }
+    box.addEventListener('click', async event => {
+        const button = event.target.closest('button[data-player]');
+        if (!button) return;
+        button.disabled = true;
+        try {
+            const res = await adminFetch(API_BASE_URL + '/admin/attendance', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({user_id: button.dataset.player, absent: button.dataset.absent === 'true'})
+            });
+            const result = await res.json();
+            showToast(result.message || result.error, res.ok ? 'success' : 'error');
+            await loadRoster();
+        } catch {
+            showToast('Refresh the roster to check attendance.', 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
     window._reloadRoster = loadRoster;
     const btn = document.getElementById('refreshRosterBtn');
     if (btn) btn.addEventListener('click', loadRoster);
@@ -510,9 +499,8 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('DOMContentLoaded', () => {
     const evEl = document.getElementById('toggleAutoEvents');
     const mkEl = document.getElementById('toggleAutoMarket');
-    const mrEl = document.getElementById('toggleMarriageRound');
     const hint = document.getElementById('settingsHint');
-    if (!evEl || !mkEl || !mrEl) return;
+    if (!evEl || !mkEl) return;
 
     function renderHint() {
         if (!hint) return;
@@ -528,9 +516,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const g = await res.json();
             evEl.checked = !!g.auto_events;
             mkEl.checked = !!g.auto_market;
-            mrEl.checked = !!g.marriage_round_active;
-            const ngEl = document.getElementById('toggleNegotiation');
-            if (ngEl) ngEl.checked = !!g.negotiation_enabled;
             renderHint();
         } catch (e) { /* ignore */ }
     }
@@ -548,9 +533,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     evEl.addEventListener('change', () => save('auto_events', evEl.checked));
     mkEl.addEventListener('change', () => save('auto_market', mkEl.checked));
-    mrEl.addEventListener('change', () => save('marriage_round_active', mrEl.checked));
-    const ngEl = document.getElementById('toggleNegotiation');
-    if (ngEl) ngEl.addEventListener('change', () => save('negotiation_enabled', ngEl.checked));
     loadSettings();
 });
 
@@ -570,7 +552,7 @@ async function loadMarket() {
     try {
         const res = await adminFetch(`${API_BASE_URL}/admin/market`);
         const d = await res.json();
-        if (!res.ok) { presetWrap.innerHTML = `<span style="color:var(--accent-rose);">${d.error}</span>`; return; }
+        if (!res.ok) { presetWrap.innerHTML = `<span style="color:var(--accent-rose);">${escapeHtml(d.error)}</span>`; return; }
 
         presetWrap.innerHTML = (d.presets || []).map(p =>
             `<button class="btn-ghost" style="font-size:0.72rem; padding:0.3rem 0.6rem;"
@@ -602,12 +584,12 @@ async function loadMarket() {
                 ? '<span style="color:var(--accent-primary);">authored</span>'
                 : m.source === 'flat' ? '<span style="color:var(--text-muted);">flat</span>'
                 : '<span style="color:var(--text-muted);">auto</span>';
-            const del = m.source === 'admin'
+            const del = m.source === 'admin' && m.month >= Number(document.getElementById('mktMonth').min)
                 ? `<button class="btn-ghost" style="font-size:0.65rem; padding:0.1rem 0.4rem;" onclick="delMarket(${m.month})">clear</button>`
                 : '';
             return `<div style="display:flex; gap:0.6rem; align-items:center; padding:0.25rem 0; border-bottom:1px solid rgba(59,130,246,0.08);">
                 <span style="width:34px; color:var(--text-muted);">M${m.month}</span>
-                <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${m.name}</span>
+                <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(m.name)}</span>
                 <span style="width:58px; text-align:right; color:${col(m.stock_pct)};">${fmt(m.stock_pct)}</span>
                 <span style="width:58px; text-align:right; color:${col(m.gold_pct)};">${fmt(m.gold_pct)}</span>
                 <span style="width:60px; font-size:0.7rem;">${tag}</span>${del}

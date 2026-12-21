@@ -38,11 +38,16 @@ frontend/*.html  →  Flask (backend/app.py)
 `GET /game-status` · `GET /case-study` · `POST /allocate` (Month 1; exact budget includes investment lots and validates finite nonnegative amounts and bike cost) · `POST /allocate-month` (monthly stocks, gold, emergency fund, investment lots, loan prepayment; cash remainder stays liquid) · `GET /dashboard` (state, refreshed derived score, investment summary, game and logs) · `POST /investment-sale-quote` · `POST /sell-investment` (idempotent request ID and portfolio compare-and-swap) · `GET /leaderboard` (current score desc, net worth tie-break) · existing asset-sale, insurance, loan, marriage and negotiation endpoints.
 
 **Admin** (`admin_required`):
-`POST /start-game` (wipes all player data — destructive, intentional) · `POST /next-month` (advances all players atomically; requires `expected_month` for race protection) · `POST /end-game` · `POST /event`, `DELETE /event/<id>` · `POST /choice-admin` · `GET /admin/players` · `POST /admin/update-player` (whitelist-field edit; net worth always recomputed server-side; audit-logged) · `POST /admin/reset-player`.
+- Game control uses `POST /start-game`, `POST /next-month` with integer `expected_month`, and `POST /end-game`. Start clears gameplay and absence flags.
+- Use `GET /admin/roster` and `POST /admin/attendance` with `user_id` and Boolean `absent` for unstarted players in Month 1. Reset is limited to active Month 1.
+- `GET /admin/players`, `POST /admin/update-player` and `POST /admin/reset-player` manage players. The panel sends the original snapshot. Corrections to cash, stocks, gold, emergency fund or outstanding debt recompute derived totals. Debt decreases reduce the oldest active loan first.
+- `GET /admin/events`, `POST /event`, `DELETE /event/<id>` and market controls manage future months 2–12. Settings control automatic markets and events only.
+
+**Family schedule** — Month 6 requires a spouse choice or single decision. Marriage changes assets and debt and costs ₹25,000 once. Recurring spouse cash flow starts in Month 7. Only married players resolve the Month 7 family function. The client and server enforce the lock requirements. Retired purchase and relative actions return HTTP 410.
 
 ## 4. Data Model
 
-Tables: `users`, `player_state` (1 row/player; includes `investment_portfolio JSONB`, `discipline_score`, `financial_health_score`), `player_loans`, `player_sales`, `player_month_allocations` (including investment allocations), `player_month_log` (append-only history/audit), `player_relative_score`, `player_relative_actions`, `events` (admin-authored), `optional_choices`, `case_study`, `game_control` (singleton: `current_month`, `game_status`). Each investment is a lot with value, principal, purchase month and optional maturity month.
+The canonical schema defines 22 application tables. The singleton `game_control` coordinates player states, monthly actions, allocations, logs, sales and loans. Investment lots live in `player_state.investment_portfolio`. Month 0 action `absent` records attendance for one game. `admins` links to Auth accounts. `admin_history` survives a new game. See [the schema](supabase.sql) for the full field list.
 
 Canonical DDL and upgrade path: `supabase.sql`; it is repeatable and preserves existing rows. Historical migrations are not an installation sequence and must not be replayed after the canonical file. Future household model (`households`, `owners` supertype): pending ADR-001/005 database design — **not yet implemented**.
 
@@ -50,20 +55,20 @@ Canonical DDL and upgrade path: `supabase.sql`; it is repeatable and preserves e
 
 1. **Determinism (ADR-000):** all randomness is seeded. Market: global per month. Personal events: per `(user_id, month)`. Choice rolls: per `(user_id, month, choice_id)`. Same inputs → same outputs, always.
 2. **Fairness:** no unseeded or per-player randomness may affect ranking. Market outcomes identical for all players in a month.
-3. **Atomicity:** month advancement is one RPC (`process_month_atomically`) — locks `game_control` and player rows, validates the month transition, refuses to reprocess an already-logged month (idempotency), applies all state/loan/log changes or none.
-4. **History is append-only:** financial history is never overwritten; `player_month_log` records every month and every admin correction.
+3. **Atomicity** — `begin_month_transition` validates readiness and reserves processing. `process_month_atomically` commits the next month's player changes together. `finish_game_atomically` closes the final turn. Concurrent changes must respect the processing gate.
+4. **History** — preserve processed logs during ordinary play. A deliberate start or Month 1 reset removes the affected gameplay history. The separate admin history retains those operations.
 5. **Server authority:** the client never supplies computed financials; net worth is recomputed transactionally and score/risk/net worth views are refreshed from the authoritative portfolio snapshot.
 6. **No mid-game changes (ADR-012/013):** Level 3+ deploys and all migrations occur only between games.
 
 ## 6. Security Requirements
 
-Supabase Auth JWTs; `admin_required` on all admin routes; RLS policies per `security_fix_rls.sql`; admin edits restricted to a field whitelist; any auth/RLS change classifies Level 4 (ADR-013). Secrets in `backend/.env`, never committed.
+Use Supabase Auth sessions and server-side admin checks. The canonical schema defines RLS policies and limits financial RPCs to the service role. Keep private credentials in backend environment variables. Admin password recovery requires an allowed callback and an authenticated admin session to save.
 
 ## 7. Deployment
 
 Backend: Flask (Render or local `run_backend.bat`). Frontend: static hosting (Netlify, `netlify.toml`). Database: Supabase project; schema via SQL editor.
 
-**Binding pair rule:** backend code and the matching canonical `supabase.sql` deploy together between games. `supabase.sql` is the repeatable installation/upgrade path; historical migrations are not replayed afterward. Any live upgrade requires a reviewed backup and staging rehearsal. No live database change is included in this implementation.
+**Binding pair rule** — Deploy the backend and matching canonical `supabase.sql` together between games. Use `supabase.sql` for repeatable installations and upgrades. Do not replay historical migrations afterward. Any live upgrade requires a reviewed backup and staging rehearsal. See [project state](PROJECT_STATE.md) for installation status.
 
 ## 8. Verification Requirements
 
@@ -75,17 +80,13 @@ Compliance is stated honestly per requirement; ❌ items are open work, not aspi
 
 | Category | Requirement | Status |
 |---|---|---|
-| Performance | Dashboard response < 2 s | ✅ (simple indexed reads) |
-| Performance | Month processing < 10 s for 500 players | ❌ **Not met.** Per-player sequential queries in `/next-month` → ~50–100 s at 500 players. Known fix: batch-fetch loans/sales (2 queries total, group in memory). Level 3 change, pending. Honest current capacity: ~50–100 players. |
-| Performance | Leaderboard generation < 1 s | ⚠️ Score refresh now reads portfolio snapshots; target-scale timing has not been load-tested. |
-| Reliability | No partial financial commits; month processing atomic | ✅ (`process_month_atomically` RPC — Invariant 3) |
-| Availability | Operational throughout live events | ✅ by process (no mid-game deploys, ADR-012); no HA infrastructure claimed |
-| Availability | Admin recovery procedures documented | ❌ **Missing artifact.** No runbook exists for mid-event failures (backend down, wrong event published, month advanced early). Required before next live event. |
-| Scalability | 500 concurrent players | ⚠️ Reads scale (Supabase); month processing blocked by the ❌ above; Flask needs multi-worker deployment (gunicorn) at that scale. |
-| Scalability | Future multi-game architecture | ⚠️ `game_control` is a singleton row; multi-game requires a `game_id` dimension — future Level 4 design, noted in ADR-001/012 territory. |
-| Maintainability | Business rules isolated; no financial calculations in routes | ✅ (engine/ modules; routes orchestrate only — ADR-007) |
-| Auditability | Every financial mutation traceable; every admin action logged | ✅ (`player_month_log` append-only; admin edits audit-logged) |
-| Security | JWT required, RLS enforced, secrets never committed | ✅ (Section 6) |
+| Performance | Dashboard under 2 s, leaderboard under 1 s, month under 10 s for 500 players | Requires hosted timings. Loans and sales are fetched in pages and grouped by player. |
+| Reliability | Atomic monthly financial writes | Covered by isolated database and lifecycle checks. |
+| Availability | Admin recovery and event continuity | [Runbook](RUNBOOK.md) documents recovery. Rehearse before hosting. |
+| Scalability | 500 concurrent players | Requires a deployed concurrency test. A local batch is a separate check. |
+| Scalability | Multiple simultaneous games | One shared game per database. |
+| Auditability | Trace gameplay and corrections | Monthly logs and admin action history. Back up before destructive operations. |
+| Security | Auth, RLS and restricted RPC grants | Verify hosted sessions, roles and configuration during staging. |
 
 ## 10. Traceability
 

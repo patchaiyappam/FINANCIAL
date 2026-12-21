@@ -15,7 +15,7 @@
             display:flex; align-items:center; justify-content:center; margin:0 auto 1.25rem; font-size:1.8rem; color:#fff;
         }
         .auth-label { display:block; font-size:0.78rem; color:var(--text-secondary); margin-bottom:0.35rem; font-weight:500; text-align:left; }
-        .auth-error { background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#fca5a5;
+        .auth-error { background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#98213a;
                       border-radius:10px; padding:0.6rem 0.8rem; font-size:0.82rem; text-align:left; }
         .auth-error.d-none { display:none; }
     </style>
@@ -29,16 +29,21 @@
 
             <form id="adminForm" style="display:flex; flex-direction:column; gap:0.9rem; text-align:left;">
                 <div>
-                    <label class="auth-label">Admin email</label>
+                    <label for="email" class="auth-label">Admin email</label>
                     <input id="email" type="email" class="input-glass" placeholder="admin@college.edu" autocomplete="email" required>
                 </div>
                 <div>
-                    <label class="auth-label">Password</label>
+                    <label for="password" class="auth-label">Password</label>
                     <input id="password" type="password" class="input-glass" placeholder="••••••••" autocomplete="current-password" required>
                 </div>
 
-                <div id="loginError" class="auth-error d-none"></div>
-
+                <div id="confirmGroup" hidden>
+                    <label class="auth-label" for="confirmPassword">Confirm new password</label>
+                    <input id="confirmPassword" type="password" class="input-glass" autocomplete="new-password">
+                </div>
+                <div id="loginError" role="alert" class="auth-error d-none"></div>
+                <div id="loginStatus" role="status" hidden></div>
+                <button type="button" class="btn-ghost" id="forgotPassword">Forgot password?</button>
                 <button id="submitBtn" type="submit" class="btn-glow" style="width:100%; justify-content:center; margin-top:0.25rem;">
                     Log in to admin
                 </button>

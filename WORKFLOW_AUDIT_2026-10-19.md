@@ -1,5 +1,7 @@
 # Money Master workflow audit — 19 October 2026
 
+> Historical findings. See [Project state](PROJECT_STATE.md) for the current workflow and verification. Marriage is in Month 6 and the family function is in Month 7.
+
 ## Scope and verdict
 
 Reviewed the current local frontend, Flask routes, financial engines, negotiation services, canonical SQL and automated tests. Existing uncommitted changes were preserved. No application code or deployed service was changed.

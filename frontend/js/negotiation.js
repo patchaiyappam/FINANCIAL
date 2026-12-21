@@ -34,7 +34,7 @@ function renderNegotiation(n) {
 
     if (n.round === 1) {
         document.getElementById('negoHint').innerText =
-            'Type naturally. Name a number, or say yes, no, or later. She will not settle on the first reply — talk it through.';
+            'Suggest a budget or say yes or no. Review the reply and confirm your decision to finish this round.';
     }
 
     const chat = document.getElementById('negoChat');
@@ -87,7 +87,7 @@ async function negotiateSend() {
         }
 
         addBubble(text, 'you');
-        _negoPending = { intent: d.intent, params: d.params, message: text };
+        _negoPending = { pending_id: d.pending_id, intent: d.intent, params: d.params, message: text };
         document.getElementById('negoConfirmText').innerText = d.confirmation;
         document.getElementById('negoConfirm').style.display = 'block';
         document.getElementById('negoInputRow').style.display = 'none';

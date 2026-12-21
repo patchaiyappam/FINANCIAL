@@ -3,78 +3,68 @@
 # Uses the modular engine for all game logic.
 # =============================================================================
 
+import math
 import re
-from flask import Blueprint, request, jsonify
+from collections import defaultdict
+from flask import Blueprint, request, jsonify, g
 from supabase_client import supabase
 from services.auth_service import admin_required
 from services.game_service import (
-    get_game_state, get_all_players, get_active_loans, get_player,
-    get_admin_events_for_month, get_pending_sales, validate_rpc_payload,
+    get_game_state, get_all_players, get_player, get_total_loans,
+    get_admin_events_for_month, validate_rpc_payload,
     get_market_scenario_row
 )
 from engine.monthly_processor import process_month_for_player
-from engine.market_engine import calculate_risk_score, resolve_market_scenario
+from engine.market_engine import resolve_market_scenario
 from models.constants import MARKET_REGIMES
 from models.news_library import list_events, get_event, events_by_category
-from engine.scoring import calculate_financial_health_score
-from engine.investment_engine import portfolio_value
+from engine.scoring import score_player_snapshot
 from models.constants import TOTAL_MONTHS
 
 admin_bp = Blueprint('admin', __name__)
 
 
-# ──────────────────────────────────────────────
-# START / RESTART GAME
-# ──────────────────────────────────────────────
+def _admin_action(action, message, uid=None, payload=None, **result):
+    errors = {
+        'MONTH_BUSY': 'The month is processing. Retry after it finishes.',
+        'MONTH_ONE_ONLY': 'Attendance and player resets are available only during Month 1.',
+        'INVALID_PLAYER': 'Choose a registered player.',
+        'ALREADY_PLAYING': 'A player who has started cannot be marked absent.',
+        'STALE_PLAYER': 'Player or game changed. Refresh the roster before editing.',
+        'INVALID_DEBT': 'Correct debt by reducing the outstanding balance. Use a loan for new borrowing.',
+        'ROUND_LOCKED': 'Choose a future month between 2 and 12. Released rounds are locked.',
+        'GAME_INACTIVE': 'The game is not active.',
+    }
+    try:
+        supabase.rpc('admin_game_action', {
+            'p_actor': g.admin_id, 'p_action': action, 'p_user': uid, 'p_data': payload or {}
+        }).execute()
+    except Exception as exc:
+        for code, description in errors.items():
+            if code in str(exc):
+                return jsonify(error=description), 409
+        return jsonify(error='Could not confirm the change. Refresh before retrying.'), 500
+    return jsonify(message=message, **result)
+
+
 @admin_bp.route('/start-game', methods=['POST'])
 @admin_required
 def start_game():
-    """Reset all game data and start fresh."""
-    try:
-        supabase.table('game_control').update({
-            'current_month': 1,
-            'game_status': 'active',
-            'marriage_round_active': False
-        }).eq('id', 1).execute()
+    return _admin_action('start', 'Game restarted. Player progress cleared.')
 
-        # Wipe all player data
-        dummy = '00000000-0000-0000-0000-000000000000'
-        supabase.table('player_state').delete().neq('user_id', dummy).execute()
-        supabase.table('player_loans').delete().neq('user_id', dummy).execute()
-        supabase.table('player_sales').delete().neq('user_id', dummy).execute()
-        supabase.table('player_relative_score').delete().neq('user_id', dummy).execute()
-        supabase.table('player_relative_actions').delete().neq('user_id', dummy).execute()
-        supabase.table('player_month_log').delete().neq('user_id', dummy).execute()
-        supabase.table('player_month_actions').delete().neq('user_id', dummy).execute()
-        supabase.table('player_spouse_reveals').delete().neq('user_id', dummy).execute()
-        # ADR-014: negotiations are PLAYER data and must not survive a restart,
-        # or the engine reads last game's rounds as already-settled for month N.
-        supabase.table('player_negotiations').delete().neq('user_id', dummy).execute()
-        # B-01: monthly allocation records are per-game player data too — wipe them
-        # so a new game's dashboard never shows a previous game's allocation.
-        supabase.table('player_month_allocations').delete().neq('user_id', dummy).execute()
 
-        # ────────────────────────────────────────────────────────────────
-        # AUTHORED CONTENT IS **NOT** WIPED.
-        #
-        # This previously ran:
-        #     DELETE FROM events; DELETE FROM optional_choices;
-        # which destroyed the entire 12-month content pack every time an admin
-        # pressed "Start Game" — including on event day, seconds before play,
-        # leaving every student with salary-minus-expenses and no narrative.
-        # Discovered during the 2026-07-24 pre-deploy audit after it silently
-        # deleted a verified 11-event pack.
-        #
-        # Player data above = wiped. Authored content (events, optional_choices,
-        # market_scenarios, spouse_proposals, spouse_dialogue) = preserved.
-        # Use the admin Events tab to remove content deliberately.
-        # ────────────────────────────────────────────────────────────────
-
-        return jsonify({
-            "message": "Game restarted. Player data wiped; authored content kept."
-        })
-    except Exception as e:
-        return jsonify({"error": f"Failed to start game: {e}"}), 500
+def _group_by_player(table, column, value):
+    """Page through Supabase results even when a round has many loans or sales."""
+    grouped = defaultdict(list)
+    offset = 0
+    while True:
+        rows = (supabase.table(table).select('*').eq(column, value)
+                .order('id').range(offset, offset + 499).execute().data or [])
+        for row in rows:
+            grouped[row['user_id']].append(row)
+        if len(rows) < 500:
+            return grouped
+        offset += len(rows)
 
 
 # ──────────────────────────────────────────────
@@ -87,8 +77,10 @@ def next_month():
     Process next month for ALL players using the modular engine.
     This is the backbone of the game loop.
     """
-    req = request.json or {}
-    exp_month = req.get('expected_month')
+    req = request.get_json(silent=True)
+    exp_month = req.get('expected_month') if isinstance(req, dict) else None
+    if type(exp_month) is not int or not 1 <= exp_month <= TOTAL_MONTHS:
+        return jsonify(error='Refresh the page and confirm the current month.'), 400
     game = get_game_state()
 
     if not game:
@@ -99,7 +91,7 @@ def next_month():
     auto_market = bool(game.get('auto_market', False))
 
     # Race condition protection
-    if exp_month is not None and int(exp_month) != curr_m:
+    if exp_month != curr_m:
         return jsonify({
             "error": f"Race condition blocked. System is on month {curr_m}."
         }), 409
@@ -112,10 +104,16 @@ def next_month():
     try:
         gate = supabase.rpc('begin_month_transition', {'p_expected_month': curr_m}).execute().data
     except Exception as e:
-        return jsonify({'error': f'Cannot advance: {e}'}), 409
+        if 'NO_PLAYERS' in str(e):
+            return jsonify(error='At least one player must finish the initial allocation.'), 409
+        if 'INVALID_TRANSITION' in str(e):
+            return jsonify(error='The game changed. Refresh before advancing.'), 409
+        return jsonify(error='Could not check readiness. Verify the database setup and try again.'), 503
     if not gate.get('ready'):
         count = gate['unlocked_count']
-        return jsonify({'error': f'Cannot advance: {count} player(s) have not completed and locked their turn.',
+        hint = (' Open Players to mark absent anyone who has not started and will not attend.'
+                if gate.get('unallocated_count') else '')
+        return jsonify({'error': f'Cannot advance: {count} player(s) have not completed and locked their turn.' + hint,
                         'unlocked_count': count,
                         'unallocated_count': gate.get('unallocated_count', 0)}), 409
 
@@ -129,7 +127,6 @@ def next_month():
             return jsonify({"error": "No players found to process."}), 400
 
         if curr_m == TOTAL_MONTHS:
-            from engine.scoring import score_player_snapshot
             scores = [{'user_id': p['user_id'], **score_player_snapshot(p)} for p in players]
             supabase.rpc('finish_game_atomically', {'p_scores': scores}).execute()
             return jsonify({'message': f'Month {TOTAL_MONTHS} completed. Game officially ended!'})
@@ -149,12 +146,12 @@ def next_month():
         inserts_logs = []
         all_event_summaries = []
 
+        loans_by_player = _group_by_player('player_loans', 'status', 'active')
+        sales_by_player = _group_by_player('player_sales', 'month_to_credit', next_m)
         for player in players:
             uid = player['user_id']
-
-            # Fetch player-specific data — engine handles everything else
-            active_loans = get_active_loans(uid)
-            pending_sales = get_pending_sales(uid, next_m)
+            active_loans = loans_by_player[uid]
+            pending_sales = sales_by_player[uid]
 
             # ── RUN THE ENGINE — route passes data, engine decides what to do ──
             result = process_month_for_player(
@@ -247,10 +244,7 @@ def next_month():
 @admin_bp.route('/end-game', methods=['POST'])
 @admin_required
 def end_game():
-    supabase.table('game_control').update({
-        'game_status': 'ended'
-    }).eq('id', 1).execute()
-    return jsonify({"message": "Game has been ended manually."})
+    return _admin_action('end', 'Game ended manually. Standings reflect current holdings.')
 
 
 # ──────────────────────────────────────────────
@@ -263,6 +257,12 @@ def end_game():
 _EVENT_TYPES = {'fixed', 'percentage'}
 _EVENT_TARGETS = {'cash', 'stocks', 'gold', 'expense_increase'}
 _PERCENTAGE_TARGETS = {'cash', 'stocks', 'gold'}  # expense_increase is fixed-only in the engine
+
+
+@admin_bp.route('/admin/events', methods=['GET'])
+@admin_required
+def list_events_for_admin():
+    return jsonify(supabase.table('events').select('*').order('month').execute().data or [])
 
 
 @admin_bp.route('/event', methods=['POST'])
@@ -301,75 +301,15 @@ def add_event():
         "value": value,
         "description": data.get('description', '')
     }
-    supabase.table('events').insert(record).execute()
-    return jsonify({"message": "Global event added successfully."})
+    if not math.isfinite(value):
+        return jsonify(error='Enter a finite amount.'), 400
+    return _admin_action('event', 'Event scheduled.', payload=record)
 
 
 @admin_bp.route('/event/<int:id>', methods=['DELETE'])
 @admin_required
 def del_event(id):
-    supabase.table('events').delete().eq('id', id).execute()
-    return jsonify({"message": "Event deleted."})
-
-
-# ──────────────────────────────────────────────
-# OPTIONAL CHOICE MANAGEMENT
-# ──────────────────────────────────────────────
-# QA-005: this is a financial mutation path — choice_service.execute_choice
-# deducts `cost` and grants `reward_value` against these rows every time a
-# player buys the choice. An unvalidated negative cost would pay players to
-# "buy" it; an out-of-range probability would break fair_roll's semantics.
-_REWARD_TYPES = {'cash', 'stocks', 'gold', 'emergency_fund'}
-
-
-@admin_bp.route('/choice-admin', methods=['POST'])
-@admin_required
-def add_choice():
-    data = request.json
-    if not data:
-        return jsonify({"error": "No data provided."}), 400
-
-    try:
-        month = int(data.get('month'))
-    except (TypeError, ValueError):
-        return jsonify({"error": "month is required and must be an integer."}), 400
-
-    try:
-        cost = float(data.get('cost'))
-    except (TypeError, ValueError):
-        return jsonify({"error": "cost is required and must be a number."}), 400
-    if cost < 0:
-        return jsonify({"error": "cost cannot be negative."}), 400
-
-    reward_type = data.get('reward_type')
-    if reward_type not in _REWARD_TYPES:
-        return jsonify({"error": f"reward_type must be one of {sorted(_REWARD_TYPES)}."}), 400
-
-    try:
-        reward_value = float(data.get('reward_value'))
-    except (TypeError, ValueError):
-        return jsonify({"error": "reward_value is required and must be a number."}), 400
-    if reward_value < 0:
-        return jsonify({"error": "reward_value cannot be negative."}), 400
-
-    try:
-        probability = int(data.get('probability'))
-    except (TypeError, ValueError):
-        return jsonify({"error": "probability is required and must be an integer 0-100."}), 400
-    if not (0 <= probability <= 100):
-        return jsonify({"error": "probability must be between 0 and 100."}), 400
-
-    record = {
-        "month": month,
-        "name": data.get('name', 'Optional Choice'),
-        "cost": cost,
-        "risk_type": data.get('risk_type', ''),
-        "reward_type": reward_type,
-        "reward_value": reward_value,
-        "probability": probability
-    }
-    supabase.table('optional_choices').insert(record).execute()
-    return jsonify({"message": "Optional choice added for players."})
+    return _admin_action('delete_event', 'Event removed.', payload={'id': id})
 
 
 # ──────────────────────────────────────────────
@@ -387,7 +327,6 @@ def admin_me():
 def admin_players():
     """All players with their name/email, ranked by Financial Health Score (ADR-008)."""
     res = supabase.table('player_state').select('*, users(name, email)').execute()
-    from engine.scoring import score_player_snapshot
     players = res.data or []
     for player in players:
         player.update(score_player_snapshot(player))
@@ -398,11 +337,8 @@ def admin_players():
 
 
 # ──────────────────────────────────────────────
-# PLAYER DETAIL — manual edit (admin correction) + reset
-# Every edit is written to player_month_log for audit.
-# ──────────────────────────────────────────────
-_EDITABLE = ['cash', 'stocks', 'gold', 'emergency_fund', 'loans', 'status', 'spouse_archetype']
-_NUMERIC = ['cash', 'stocks', 'gold', 'emergency_fund', 'loans']
+# Correct balances without changing locked decisions or creating undocumented debt.
+_EDITABLE = ('cash', 'stocks', 'gold', 'emergency_fund', 'loans')
 
 
 @admin_bp.route('/admin/update-player', methods=['POST'])
@@ -410,89 +346,34 @@ _NUMERIC = ['cash', 'stocks', 'gold', 'emergency_fund', 'loans']
 def update_player():
     data = request.json or {}
     uid = data.get('user_id')
-    if not uid:
-        return jsonify({"error": "user_id is required."}), 400
-
+    if not uid or not any(k in data for k in _EDITABLE):
+        return jsonify(error='Choose a player and at least one balance.'), 400
     current = get_player(uid)
     if not current:
-        return jsonify({"error": "Player not found."}), 404
+        return jsonify(error='Player not found.'), 404
+    debt = get_total_loans(uid)
+    balances = {}
+    for key in _EDITABLE:
+        default = debt if key == 'loans' else current[key]
+        try:
+            amount = float(data.get(key, default))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify(error='Enter numeric balances.'), 400
+        if not math.isfinite(amount) or amount < 0 or round(amount, 2) != amount:
+            return jsonify(error='Enter nonnegative balances with up to two decimal places.'), 400
+        balances[key] = amount
+    if balances['loans'] > debt:
+        return jsonify(error='Debt corrections can only reduce existing loans.'), 400
+    expected = {k: float(current[k]) for k in _EDITABLE}
+    expected.update(month=current['month'], status=current['status'],
+                    investment_portfolio=current['investment_portfolio'],
+                    spouse_archetype=current.get('spouse_archetype'))
+    if 'original' in data and data['original'] != {k:expected[k] for k in (*_EDITABLE, 'month')}:
+        return jsonify(error='Balances changed. Refresh players and try again.'), 409
+    scores = score_player_snapshot({**current, **balances})
+    return _admin_action('correct', 'Player updated.', uid,
+                         {**balances, **scores, 'expected': expected}, **scores)
 
-    fields = {}
-    for k in _EDITABLE:
-        if k in data and data[k] is not None and data[k] != '':
-            fields[k] = data[k]
-    try:
-        for k in _NUMERIC:
-            if k in fields:
-                fields[k] = float(fields[k])
-    except (ValueError, TypeError):
-        return jsonify({"error": "Financial values must be numbers."}), 400
-
-    if not fields:
-        return jsonify({"error": "Nothing to update."}), 400
-
-    # Net worth is always recomputed from components — never trust a typed value.
-    merged = {**current, **fields}
-    investment_assets = portfolio_value(merged.get('investment_portfolio') or {})
-    net_worth = (float(merged['cash']) + float(merged['stocks']) + float(merged['gold'])
-                 + float(merged['emergency_fund']) + investment_assets - float(merged['loans']))
-    fields['net_worth'] = net_worth
-
-    # QA-004 fix: net worth was already recomputed above, but the leaderboard
-    # actually ranks by financial_health_score (ADR-008), and risk_level feeds
-    # its risk_protection component. Both were previously left stale after a
-    # correction, so a fixed data-entry mistake could still show a wrong rank
-    # until the next month reprocessed it. Recompute both the same way
-    # allocate_month1 does — discipline_score is left untouched (a correction
-    # fixes financial figures, not the player's discipline history).
-    risk_state = {
-        "cash": float(merged['cash']), "stocks": float(merged['stocks']),
-        "gold": float(merged['gold']), "emergency_fund": float(merged['emergency_fund']),
-        "investment_portfolio": merged.get('investment_portfolio') or {},
-        "loans": float(merged['loans'])
-    }
-    risk_level = calculate_risk_score(risk_state)
-    month = int(merged.get('month', 1) or 1)
-    from engine.monthly_processor import household_expenses
-    monthly_expense = household_expenses(merged, month)['current']
-    discipline_avg = float(merged.get('discipline_score', 100) or 100)
-    total_assets = (risk_state['cash'] + risk_state['stocks']
-                     + risk_state['gold'] + risk_state['emergency_fund'] + investment_assets)
-    # D-09: same scorer contract as the engine — income + injected assets + wedding.
-    from engine.scoring import spouse_score_inputs
-    spouse_income, spouse_assets, wedding_cost = spouse_score_inputs(merged.get('spouse_archetype'))
-
-    score_result = calculate_financial_health_score(
-        net_worth=net_worth, month=month,
-        emergency_fund=risk_state['emergency_fund'], monthly_expense=monthly_expense,
-        loans=risk_state['loans'], total_assets=total_assets,
-        risk_score=risk_level, discipline_avg=discipline_avg,
-        spouse_income=spouse_income,
-        spouse_assets=spouse_assets, wedding_cost=wedding_cost
-    )
-    fields['risk_level'] = risk_level
-    fields['financial_health_score'] = score_result['score']
-
-    try:
-        supabase.table('player_state').update(fields).eq('user_id', uid).execute()
-        # Audit trail — records the correction without touching prior month logs.
-        supabase.table('player_month_log').insert({
-            "user_id": uid,
-            "month": int(merged.get('month', 1)),
-            "starting_cash": float(current.get('cash', 0)),
-            "ending_cash": float(merged['cash']),
-            "net_worth": net_worth,
-            "summary": "🛠️ Admin manual adjustment"
-        }).execute()
-    except Exception as e:
-        return jsonify({"error": f"Update failed: {e}"}), 500
-
-    return jsonify({
-        "message": "Player updated.",
-        "net_worth": net_worth,
-        "risk_level": risk_level,
-        "financial_health_score": score_result['score']
-    })
 
 
 # --------------------------------------------------
@@ -558,8 +439,8 @@ def apply_news():
     ev = get_event(key)
     if not ev:
         return jsonify({"error": f"Unknown news event '{key}'."}), 400
-    if not (1 <= month <= TOTAL_MONTHS):
-        return jsonify({"error": f"month must be 1-{TOTAL_MONTHS}."}), 400
+    if not (2 <= month <= TOTAL_MONTHS):
+        return jsonify({"error": f"Choose a month from 2 to {TOTAL_MONTHS}."}), 400
 
     # The player-facing reason bundles the real context with the real historical
     # outcome, which is what makes this a case study instead of a random shock.
@@ -573,16 +454,8 @@ def apply_news():
         "gold_pct": ev['gold_pct'],
         "regime": f"news:{key}"
     }
-    try:
-        supabase.table('market_scenarios').upsert(row, on_conflict='month').execute()
-    except Exception as e:
-        return jsonify({"error": f"Save failed: {e}"}), 500
-
-    return jsonify({
-        "message": f"Month {month}: {ev['headline']}",
-        "scenario": row,
-        "lesson": ev['lesson']
-    })
+    return _admin_action('market', f"Month {month}: {ev['headline']}",
+                         payload=row, scenario=row, lesson=ev['lesson'])
 
 
 @admin_bp.route('/admin/market', methods=['POST'])
@@ -601,8 +474,8 @@ def set_market_scenario():
     except (TypeError, ValueError):
         return jsonify({"error": "month, stock_pct and gold_pct are required numbers."}), 400
 
-    if not (1 <= month <= TOTAL_MONTHS):
-        return jsonify({"error": f"month must be 1-{TOTAL_MONTHS}."}), 400
+    if not (2 <= month <= TOTAL_MONTHS):
+        return jsonify({"error": f"Choose a month from 2 to {TOTAL_MONTHS}."}), 400
 
     name = (d.get('name') or '').strip()
     if not name:
@@ -622,23 +495,14 @@ def set_market_scenario():
         "stock_pct": stock_pct, "gold_pct": gold_pct,
         "regime": d.get('regime') or 'authored'
     }
-    try:
-        supabase.table('market_scenarios').upsert(row, on_conflict='month').execute()
-    except Exception as e:
-        return jsonify({"error": f"Save failed: {e}"}), 500
-
-    return jsonify({"message": f"Month {month} market scenario saved.", "scenario": row})
+    return _admin_action('market', f'Month {month} market scenario saved.', payload=row, scenario=row)
 
 
 @admin_bp.route('/admin/market/<int:month>', methods=['DELETE'])
 @admin_required
 def del_market_scenario(month):
     """Remove an authored scenario; the month reverts to the auto regime."""
-    try:
-        supabase.table('market_scenarios').delete().eq('month', month).execute()
-    except Exception as e:
-        return jsonify({"error": f"Delete failed: {e}"}), 500
-    return jsonify({"message": f"Month {month} scenario removed — falls back to auto."})
+    return _admin_action('delete_market', 'Scenario removed.', payload={'month': month})
 
 
 @admin_bp.route('/admin/market/preview', methods=['GET'])
@@ -650,9 +514,11 @@ def preview_market():
     """
     game = get_game_state() or {}
     auto_market = bool(game.get('auto_market', False))
+    scenarios = supabase.table('market_scenarios').select('*').execute().data or []
+    by_month = {row['month']: row for row in scenarios}
     out = []
-    for m in range(1, TOTAL_MONTHS + 1):
-        row = get_market_scenario_row(m)
+    for m in range(2, TOTAL_MONTHS + 1):
+        row = by_month.get(m)
         out.append({"month": m, **resolve_market_scenario(m, row, auto_market)})
     return jsonify({"auto_market": auto_market, "path": out})
 
@@ -713,22 +579,21 @@ def del_proposal(pid):
 @admin_required
 def update_settings():
     data = request.json or {}
-    fields = {}
-    if 'auto_events' in data:
-        fields['auto_events'] = bool(data['auto_events'])
-    if 'auto_market' in data:
-        fields['auto_market'] = bool(data['auto_market'])
-    if 'marriage_round_active' in data:
-        fields['marriage_round_active'] = bool(data['marriage_round_active'])
-    if 'negotiation_enabled' in data:
-        # ADR-014 kill switch. Off = the marriage system behaves exactly as it
-        # did before negotiation existed. Flipping this off mid-event is the
-        # documented rollback path.
-        fields['negotiation_enabled'] = bool(data['negotiation_enabled'])
-    if not fields:
-        return jsonify({"error": "Nothing to update."}), 400
-    supabase.table('game_control').update(fields).eq('id', 1).execute()
-    return jsonify({"message": "Settings updated.", **fields})
+    if 'marriage_round_active' in data or 'negotiation_enabled' in data:
+        return jsonify(error='Marriage opens automatically in Month 6 and the family function in Month 7.'), 409
+    fields = {k: data[k] for k in ('auto_market', 'auto_events') if k in data}
+    if not fields or any(type(v) is not bool for v in fields.values()):
+        return jsonify(error='Choose an automatic event or market setting.'), 400
+    return _admin_action('settings', 'Settings updated.', payload=fields, **fields)
+
+
+@admin_bp.route('/admin/attendance', methods=['POST'])
+@admin_required
+def attendance():
+    data = request.json or {}
+    if not data.get('user_id') or type(data.get('absent')) is not bool:
+        return jsonify(error='Select a player and attendance status.'), 400
+    return _admin_action('attendance', 'Attendance saved.', data['user_id'], {'absent': data['absent']})
 
 
 # --------------------------------------------------
@@ -761,7 +626,8 @@ def admin_roster():
             'absent': u['id'] in absent_ids and u['id'] not in played_ids,
         })
     roster.sort(key=lambda r: r['username'])
-    return jsonify({'roster': roster})
+    game = get_game_state()
+    return jsonify(roster=roster, can_mark=game['current_month'] == 1 and game['game_status'] == 'active')
 
 
 # --------------------------------------------------
@@ -777,6 +643,9 @@ _USERNAME_RE = re.compile(r'^[a-z0-9_.-]{3,32}$')
 @admin_bp.route('/admin/create-player', methods=['POST'])
 @admin_required
 def create_player():
+    game = get_game_state()
+    if game['game_status'] == 'processing' or (game['game_status'] == 'active' and game['current_month'] > 1):
+        return jsonify(error='Registration closed after Month 1.'), 409
     data = request.json or {}
     username = str(data.get('username', '')).strip().lower()
     password = str(data.get('password', ''))
@@ -811,16 +680,4 @@ def reset_player():
     uid = data.get('user_id')
     if not uid:
         return jsonify({"error": "user_id is required."}), 400
-    try:
-        # B-01: complete reset contract — every per-game, player-scoped table.
-        # Previously player_negotiations and player_month_allocations were omitted,
-        # so a reset player could not negotiate (old rounds read as 'already
-        # settled') and saw stale allocation records on the dashboard.
-        for table in ['player_state', 'player_loans', 'player_sales',
-                      'player_relative_score', 'player_relative_actions',
-                      'player_month_log', 'player_month_actions', 'player_spouse_reveals',
-                      'player_negotiations', 'player_month_allocations']:
-            supabase.table(table).delete().eq('user_id', uid).execute()
-    except Exception as e:
-        return jsonify({"error": f"Reset failed: {e}"}), 500
-    return jsonify({"message": "Player reset — they can allocate again."})
+    return _admin_action('reset', 'Player reset. They can allocate again.', uid)

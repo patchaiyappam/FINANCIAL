@@ -63,6 +63,7 @@ class Query:
         self.mode, self.columns, self.rows = 'select', '*', None
         self.filters, self.ordering, self.maximum = [], [], None
         self.conflict = None
+        self.offset = 0
 
     def select(self, columns='*'):
         self.columns = columns
@@ -100,6 +101,10 @@ class Query:
         self.maximum = int(value)
         return self
 
+    def range(self, start, end):
+        self.offset = int(start)
+        return self.limit(end - start + 1)
+
     def execute(self):
         params = []
 
@@ -123,13 +128,14 @@ class Query:
         else:
             # PostgREST embeds users(name); reproduce that one route contract.
             cols = self.columns.replace('users(name)', "(SELECT json_build_object('name',name) FROM public.users WHERE id=user_id) AS users")
+            cols = cols.replace('users(name, email)', "(SELECT json_build_object('name',name,'email',email) FROM public.users WHERE id=user_id) AS users")
             sql = f'SELECT {cols} FROM {table}'
         if self.filters:
             sql += ' WHERE ' + ' AND '.join(f'{ident(k)} {op} {bind(v)}' for k, op, v in self.filters)
         if self.ordering:
             sql += ' ORDER BY ' + ','.join(self.ordering)
         if self.maximum is not None:
-            sql += f' LIMIT {self.maximum}'
+            sql += f' LIMIT {self.maximum} OFFSET {self.offset}'
         if self.mode != 'select':
             sql += ' RETURNING *'
         return SimpleNamespace(data=self.db.call(sql, params)['rows'])
