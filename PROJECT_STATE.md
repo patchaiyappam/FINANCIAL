@@ -66,6 +66,15 @@ and staying single, the family budget decision, turn locks and final scores.
 The local browser displayed both scores. Temporary users were removed.
 The game was returned to Month 1, waiting, with the admin account retained.
 
-The Render and Netlify switch is pending hosting sign-in. Verify the public
-site, admin recovery email delivery and audience capacity before invitations.
-Review event content and market scenarios before the first live start.
+## Production targets
+
+- Publish `frontend/` to `https://fantastic-sundae-2c9101.netlify.app`.
+- Use `https://financial-pecc.onrender.com` for the production API and
+  `https://orwfuviymswskselaepv.supabase.co` for Supabase. Local pages
+  keep using the local Flask server.
+- The Render API accepted a session from the new Supabase admin and denied
+  anonymous admin access. The roster, player list, events, market preview and
+  leaderboard were readable. These checks did not advance the live game.
+- After publishing, check the served `/js/config.js` against both URLs and
+  verify admin and player access on the public site. Check recovery email
+  delivery, event content, market scenarios and audience capacity before invitations.

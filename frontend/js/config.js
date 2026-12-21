@@ -11,7 +11,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_HN6WmmKLLXLdJqQX5c1h8Q_GnWzVTu_";
 const _isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
 const API_BASE_URL = _isLocal
   ? "http://localhost:5000"
-  : "https://finance-event.onrender.com";
+  : "https://financial-pecc.onrender.com";
 
 // Session persistence: login survives browser restarts; access tokens
 // auto-refresh in the background so users (and admins) are never silently
