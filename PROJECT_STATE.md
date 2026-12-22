@@ -68,13 +68,17 @@ The game was returned to Month 1, waiting, with the admin account retained.
 
 ## Production targets
 
-- Publish `frontend/` to `https://fantastic-sundae-2c9101.netlify.app`.
+- Publish `frontend/` to [financialwar](https://financialwar.netlify.app/).
+  Supabase uses this site as its default URL and allows the admin recovery
+  redirect at `https://financialwar.netlify.app/admin-login.html?recovery=1`.
 - Use `https://financial-pecc.onrender.com` for the production API and
   `https://orwfuviymswskselaepv.supabase.co` for Supabase. Local pages
   keep using the local Flask server.
 - The Render API accepted a session from the new Supabase admin and denied
   anonymous admin access. The roster, player list, events, market preview and
-  leaderboard were readable. These checks did not advance the live game.
+  leaderboard were readable. A separate 12-month rehearsal through Render
+  verified two participants, one absentee and the final ranking. The test
+  accounts were removed and the game returned to Month 1 waiting.
 - After publishing, check the served `/js/config.js` against both URLs and
   verify admin and player access on the public site. Check recovery email
   delivery, event content, market scenarios and audience capacity before invitations.
