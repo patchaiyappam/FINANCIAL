@@ -69,6 +69,7 @@ class ApiLifecycleTests(unittest.TestCase):
         cls.db.close()
 
     def setUp(self):
+        self.db.call("UPDATE game_control SET game_status='waiting' WHERE id=1")
         self.db.call('TRUNCATE auth.users CASCADE; TRUNCATE events, market_scenarios, spouse_proposals, spouse_dialogue;', exec=True)
         self.db.call('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [UID, 'dryrun@local'])
         self.post('/start-game')
@@ -86,6 +87,80 @@ class ApiLifecycleTests(unittest.TestCase):
     def allocate_first(self):
         return self.post('/allocate', {'misc': 65000, 'stocks': 15000, 'gold': 5000,
                                       'emergency_fund': 15000, 'lifestyle_type': 'outer'})
+
+    def test_solo_independent_full_run(self):
+        from routes import player_routes
+        from services import auth_service
+        import secrets
+        a,b = ('Solo ' + secrets.token_hex(32) for _ in range(2))
+        versions = {a:0, b:0}
+        def move(action, body=None, code=200, guest=a, revision=None):
+            headers = {'Authorization':guest, 'X-Solo-Revision':str(versions[guest] if revision is None else revision)}
+            response = self.client.post('/solo/'+action, json=body or {}, headers=headers)
+            self.assertEqual(response.status_code,code,(action,response.get_json()))
+            data = response.get_json()
+            if code == 200:
+                versions[guest] = data['revision']
+            return data
+        def read(guest=a):
+            return self.client.get('/solo/dashboard',headers={'Authorization':guest}).get_json()
+        initial = {'misc':70000,'stocks':15000,'emergency_fund':15000,'lifestyle_type':'outer'}
+        with patch.object(player_routes,'get_user_id',side_effect=AssertionError('Hosted login used for guest')):
+            self.post('/admin/solo', {'mode':'invalid'},400)
+            with patch.object(auth_service,'get_user_id',return_value=None):
+                self.post('/admin/solo', {'mode':'open'},401)
+            self.post('/admin/solo', {'mode':'paused'})
+            move('allocate',initial,403)
+            self.post('/admin/solo', {'mode':'open'})
+            self.assertEqual(self.client.post('/solo/allocate',json=initial).status_code,401)
+            move('allocate',initial)
+            self.assertEqual(read()['player']['month'],2)
+            self.assertEqual(self.client.get('/solo/dashboard',headers={'Authorization':b}).status_code,404)
+            self.post('/admin/solo', {'mode':'finish'})
+            move('allocate',initial,403,b)
+            move('sell',{'asset':'stocks','amount':1000})
+            move('loan',{'amount':20000,'term_months':6})
+            move('loan',{'amount':20000},400)
+            self.post('/admin/solo', {'mode':'paused'})
+            before = read()['player']
+            move('allocate-month',code=403)
+            self.assertEqual(read()['player'],before)
+            self.post('/admin/solo', {'mode':'open'})
+            move('allocate',initial,guest=b)
+            move('insurance',{'plan':'basic'})
+            move('lock-turn',code=400)
+            move('allocate-month',{'loan_prepay':1000,'bank_fd_3m':5000})
+            move('lock-turn')
+            move('lock-turn',revision=versions[a]-1,code=409)
+            self.assertEqual(read()['player']['month'],3)
+            self.assertEqual(read(b)['player']['month'],2)
+            self.assertIn('Sale credit',read()['event_logs'][-1]['summary'])
+            self.post('/start-game')
+            self.post('/admin/solo', {'mode':'finish'})
+            for guest in (a,b):
+                married = guest == a
+                for m in range(3 if married else 2,13):
+                    panel = read(guest)
+                    self.assertEqual(panel['player']['month'],m)
+                    if panel['allocation']['required']:
+                        move('allocate-month',guest=guest)
+                    if m == 6:
+                        move('lock-turn',code=409,guest=guest)
+                        move('courtship/marry',{'choice':'teacher' if married else 'single'},guest=guest)
+                    if m == 7:
+                        self.assertEqual(panel['negotiation']['active'],married)
+                        if married:
+                            move('lock-turn',code=409)
+                            pending = move('negotiate',{'message':'no'})
+                            move('negotiate/commit',pending)
+                    move('lock-turn',guest=guest)
+                self.assertEqual(read(guest)['game']['game_status'],'ended')
+                move('lock-turn',guest=guest,code=409)
+            self.assertEqual(self.client.get('/leaderboard').get_json(),[])
+            self.assertEqual(self.client.get('/game-status').get_json()['current_month'],1)
+            self.assertEqual(self.client.get('/admin/players').get_json()['players'],[])
+            self.assertEqual(self.client.post('/solo/next-month').status_code,404)
+            self.post('/admin/solo', {'mode':'paused'})
 
     def test_attendance_and_reset_are_limited_to_unstarted_or_first_month(self):
         self.assertTrue(self.client.get('/admin/roster').get_json()['can_mark'])

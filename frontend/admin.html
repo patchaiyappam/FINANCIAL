@@ -83,7 +83,7 @@
         <div class="status-bar animate-fade-in-up">
             <div style="display: flex; align-items: center; gap: 0.75rem;">
                 <div class="status-dot"></div>
-                <span style="font-weight: 700; font-size: 1rem;">Game Engine</span>
+                <span style="font-weight: 700; font-size: 1rem;">Hosted game</span>
                 <span id="gameStatusLabel" style="color: var(--text-secondary); font-size: 0.9rem;">Loading...</span>
             </div>
             <div class="admin-actions">
@@ -220,12 +220,36 @@
         </div><!-- /tab-events -->
 
         <div class="tab-panel active" id="tab-control">
+        <section class="glass-card solo-control" aria-labelledby="guestTitle">
+            <div class="section-header">
+                <div class="section-icon icon-primary"><i class="fa-solid fa-user"></i></div>
+                <div>
+                    <h2 class="section-title" id="guestTitle">Solo play · Automatic</h2>
+                    <p class="section-subtitle">Guests play without a login. Each game has its own months, events and final score.</p>
+                </div>
+            </div>
+            <fieldset id="guestModes" disabled>
+                <legend>Guest access</legend>
+                <div class="guest-options">
+                    <label><input type="radio" name="guestMode" value="open"><strong>Open</strong>
+                        <span>Anyone can start or resume a game.</span></label>
+                    <label><input type="radio" name="guestMode" value="finish"><strong>Finish current games only</strong>
+                        <span>Block new games. Existing guests can keep playing.</span></label>
+                    <label><input type="radio" name="guestMode" value="paused"><strong>Pause everyone</strong>
+                        <span>Stop new games and freeze saved games until you reopen them.</span></label>
+                </div>
+            </fieldset>
+            <div class="guest-footer">
+                <span id="guestState" role="status">Checking guest access…</span>
+                <button class="btn-glow" id="guestApply" disabled>Apply guest setting</button>
+            </div>
+        </section>
         <!-- Game Controls -->
         <div class="glass-card" style="margin-top:1.25rem;">
             <div class="section-header">
                 <div class="section-icon icon-primary"><i class="fa-solid fa-sliders"></i></div>
                 <div>
-                    <div class="section-title">Advanced Settings</div>
+                    <div class="section-title">Hosted game · Events and markets</div>
                     <div class="section-subtitle">Both OFF = you control every event and market move manually. Turn ON to let the engine automate it.</div>
                 </div>
             </div>
@@ -375,6 +399,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="./js/config.js"></script>
+    <script src="./js/solo.js"></script>
     <script src="./js/admin.js"></script>
 </body>
 </html>

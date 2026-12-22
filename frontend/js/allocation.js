@@ -19,7 +19,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         return null;
     };
 
-    const session = await waitForSession();
+    const guest = window.solo?.active;
+    if (guest) {
+        if (!await window.solo.initialize()) return;
+        document.getElementById('guestBack').hidden = false;
+    }
+    const session = guest ? {} : await waitForSession();
     if (!session) return;
     let economy;
     try {
@@ -39,19 +44,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // ── Check if already allocated ──
     try {
-        const res = await fetch(`${API_BASE_URL}/dashboard`, {
+        const res = guest ? await window.solo.send('game-status') : await fetch(`${API_BASE_URL}/dashboard`, {
             headers: { 'Authorization': `Bearer ${session.access_token}` }
         });
-        if (res.ok) {
+        if (res.ok && (!guest || (await res.json()).game)) {
             // Already allocated! Send to dashboard.
-            window.location.href = 'dashboard.html';
+            window.location.href = guest ? window.solo.url('dashboard') : 'dashboard.html';
             return;
         }
     } catch (err) {
         console.warn("Initial status check failed", err);
     }
 
-    window.supabase.auth.onAuthStateChange((event, session) => {
+    if (!guest) window.supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT') window.location.href = '/';
     });
 
@@ -160,8 +165,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         try {
-            const { data: { session: freshSession } } = await window.supabase.auth.getSession();
-            const res = await fetch(`${API_BASE_URL}/allocate`, {
+            const freshSession = guest ? null : (await window.supabase.auth.getSession()).data.session;
+            const res = guest ? await window.solo.send('allocate', {method:'POST',body:JSON.stringify(payload)}) :
+                await fetch(`${API_BASE_URL}/allocate`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -171,7 +177,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
 
             if (res.ok) {
-                window.location.href = 'dashboard.html';
+                window.location.href = guest ? window.solo.url('dashboard') : 'dashboard.html';
             } else {
                 const data = await res.json();
                 showToast(data.error || 'Allocation failed', 'error');

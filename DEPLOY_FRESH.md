@@ -4,6 +4,14 @@ Use this guide for an empty Supabase project between games. Keep the old
 project and backup intact until the rehearsal passes. The SQL, Flask backend
 and static frontend must come from the same revision.
 
+## Solo play upgrade
+
+For an existing installation on the previous hosted release, run only
+[solo_play.sql](solo_play.sql) in the matching project between events before
+deploying the new code. A fresh install already includes it. Verify guest access
+starts paused and hosted logins still work. Reapplying preserves the chosen mode
+and saved games. Use **Control → Solo play · Automatic** to change access.
+
 ## 1. Install the schema
 
 1. Check the project reference in the dashboard address. Select the **new** project.

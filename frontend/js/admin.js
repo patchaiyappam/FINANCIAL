@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── Start Game ──
     document.getElementById('startBtn').addEventListener('click', async () => {
-        if (!confirm('Start/restart the game? This will WIPE all player data!')) return;
+        if (!confirm('Start/restart the game? This will clear all hosted player progress!')) return;
         try {
             const res = await adminFetch(`${API_BASE_URL}/start-game`, { method: 'POST' });
             const data = await res.json();
@@ -725,4 +725,39 @@ document.addEventListener('DOMContentLoaded', () => {
             if (panel) panel.classList.add('active');
         });
     });
+});
+
+// Independent of the hosted competition and its automatic market settings.
+document.addEventListener('DOMContentLoaded', async () => {
+    const choices = document.getElementById('guestModes');
+    const save = document.getElementById('guestApply');
+    const status = document.getElementById('guestState');
+    const labels = {open:'Open', finish:'Finish current games only', paused:'Paused'};
+    let current;
+    function show(mode) {
+        current = mode;
+        choices.querySelector('input[value="' + mode + '"]').checked = true;
+        status.textContent = 'Guest access · ' + labels[mode];
+        choices.disabled = false;
+        save.disabled = true;
+    }
+    choices.onchange = () => {
+        save.disabled = choices.querySelector(':checked').value === current;
+    };
+    save.onclick = async () => {
+        const mode = choices.querySelector(':checked').value;
+        choices.disabled = save.disabled = true;
+        status.textContent = 'Saving…';
+        try {
+            const response = await adminFetch(API_BASE_URL + '/admin/solo', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode})
+            });
+            if (!response.ok) throw new Error();
+            show((await response.json()).mode);
+        } catch {
+            status.textContent = 'Could not confirm the setting. Reload to check.';
+        }
+    };
+    try { show(await window.solo.access()); }
+    catch { status.textContent = 'Guest controls unavailable. Reload to check.'; }
 });

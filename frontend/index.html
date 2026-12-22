@@ -131,11 +131,18 @@
                 <i class="fa-solid fa-coins" style="color: white;"></i>
             </div>
 
-            <h1 class="display-hero g-text" style="margin-bottom: 0.5rem;">Welcome back</h1>
+            <h1 class="display-hero g-text" style="margin-bottom: 0.5rem;">Money Master</h1>
             <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 0.5rem;">
-                Log in to continue your financial journey.
+                Choose how you want to play.
             </p>
-            <p style="color:var(--text-secondary);font-size:.85rem;margin-bottom:1.5rem;">Use the username and password provided by your event organizer.</p>
+            <section class="guest-entry" aria-label="Solo play">
+                <strong>Solo play · No login</strong>
+                <p id="soloHint" role="status">Checking availability…</p>
+                <button type="button" class="btn-glow-success" id="soloStart" disabled>Play solo</button>
+                <button type="button" id="soloReplay" hidden>Play again</button>
+            </section>
+            <h2 class="section-title">Hosted game</h2>
+            <p style="color:var(--text-secondary);font-size:.85rem;margin-bottom:1rem;">Sign in with the details your organizer gave you.</p>
 
             <!-- ── Email + password auth ── -->
             <form id="authForm" style="display:flex; flex-direction:column; gap:0.9rem; max-width:340px; margin:0 auto; text-align:left;">
@@ -178,6 +185,7 @@
 <footer class="login-credit">Developed by Patchaiyappan · Built for financial literacy</footer>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="./js/config.js"></script>
+    <script src="./js/solo.js"></script>
     <script src="./js/auth.js"></script>
     <script>
         document.getElementById('passwordToggle').addEventListener('click', function () {

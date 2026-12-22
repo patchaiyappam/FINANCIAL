@@ -41,13 +41,23 @@ frontend/*.html  →  Flask (backend/app.py)
 - Game control uses `POST /start-game`, `POST /next-month` with integer `expected_month`, and `POST /end-game`. Start clears gameplay and absence flags.
 - Use `GET /admin/roster` and `POST /admin/attendance` with `user_id` and Boolean `absent` for unstarted players in Month 1. Reset is limited to active Month 1.
 - `GET /admin/players`, `POST /admin/update-player` and `POST /admin/reset-player` manage players. The panel sends the original snapshot. Corrections to cash, stocks, gold, emergency fund or outstanding debt recompute derived totals. Debt decreases reduce the oldest active loan first.
-- `GET /admin/events`, `POST /event`, `DELETE /event/<id>` and market controls manage future months 2–12. Settings control automatic markets and events only.
+- `GET /admin/events`, `POST /event`, `DELETE /event/<id>` and market controls manage future months 2–12. Hosted settings control automatic markets and events.
+- Guest access uses public `GET /solo/access` and admin-only `POST /admin/solo`
+  with mode `open`, `finish` or `paused`. A separate `/solo/` route allowlist
+  shares the decision handlers and engine. Guest requests carry a random
+  per-game browser credential in Authorization. No Supabase Auth user is created.
+  The server stores the digest and a versioned game snapshot, including financial
+  decisions, logs and the pending or confirmed negotiation. Guest conversations
+  use the offline parser. The server validates access on each action and again
+  inside `save_solo_game`, which rejects stale versions and completed games.
+  Guest games use generated scenarios, advance on confirmation and have no effect
+  on the hosted board or attendance. Games remain stored until explicitly removed.
 
 **Family schedule** — Month 6 requires a spouse choice or single decision. Marriage changes assets and debt and costs ₹25,000 once. Recurring spouse cash flow starts in Month 7. Only married players resolve the Month 7 family function. The client and server enforce the lock requirements. Retired purchase and relative actions return HTTP 410.
 
 ## 4. Data Model
 
-The canonical schema defines 22 application tables. The singleton `game_control` coordinates player states, monthly actions, allocations, logs, sales and loans. Investment lots live in `player_state.investment_portfolio`. Month 0 action `absent` records attendance for one game. `admins` links to Auth accounts. `admin_history` survives a new game. See [the schema](supabase.sql) for the full field list.
+The canonical schema defines 24 application tables including `solo_control` and `solo_games`. The singleton `game_control` coordinates player states, monthly actions, allocations, logs, sales and loans. Investment lots live in `player_state.investment_portfolio`. Month 0 action `absent` records attendance for one game. `admins` links to Auth accounts. `admin_history` survives a new game. See [the schema](supabase.sql) for the full field list.
 
 Canonical DDL and upgrade path: `supabase.sql`; it is repeatable and preserves existing rows. Historical migrations are not an installation sequence and must not be replayed after the canonical file. Future household model (`households`, `owners` supertype): pending ADR-001/005 database design — **not yet implemented**.
 

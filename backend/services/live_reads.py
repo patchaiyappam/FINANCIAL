@@ -67,7 +67,8 @@ def init_screens(app):
     def refresh_after_write(response):
         if request.method not in ('POST', 'DELETE', 'PATCH', 'PUT'):
             return response
-        if request.endpoint in ('player.loan_quote', 'player.investment_sale_quote'):
+        if request.endpoint in ('player.loan_quote', 'player.investment_sale_quote',
+                                'player.solo_action', 'admin.change_solo_access'):
             return response
         if 200 <= response.status_code < 300 or response.status_code >= 500:
             live.board.clear()

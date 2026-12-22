@@ -70,7 +70,7 @@ async function negotiateSend() {
 
     btn.disabled = true;
     try {
-        const res = await fetch(`${API_BASE_URL}/negotiate`, {
+        const res = await gameFetch('negotiate', {
             method: 'POST', headers: await getAuthHeaders(),
             body: JSON.stringify({ message: text })
         });
@@ -103,7 +103,7 @@ async function negotiateCommit() {
     const yes = document.getElementById('negoConfirmYes');
     yes.disabled = true;
     try {
-        const res = await fetch(`${API_BASE_URL}/negotiate/commit`, {
+        const res = await gameFetch('negotiate/commit', {
             method: 'POST', headers: await getAuthHeaders(),
             body: JSON.stringify(_negoPending)
         });

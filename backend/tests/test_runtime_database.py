@@ -40,6 +40,33 @@ class RuntimeDatabaseTests(unittest.TestCase):
         args.update(changes)
         return self.db.rpc('player_apply_atomic', args).execute().data
 
+    def test_guest_controls_and_concurrent_saves(self):
+        self.db.call((ROOT / 'solo_play.sql').read_text(encoding='utf8'), exec=True)
+        args = dict(p_hash='a'*64, p_revision=0, p_snapshot={'finished':False})
+        def save():
+            return self.db.rpc('save_solo_game', args).execute().data
+        self.assertEqual(save(),'paused')
+        self.db.call("UPDATE solo_control SET mode='open'")
+        self.assertEqual(save(),'saved')
+        self.assertEqual(save(),'stale')
+        self.db.call("UPDATE solo_control SET mode='finish'")
+        self.assertEqual(save(),'finish')
+        args['p_revision']=1
+        self.assertEqual(save(),'saved')
+        self.assertEqual(save(),'stale')
+        self.db.call("UPDATE solo_control SET mode='paused'")
+        args['p_revision']=2
+        self.assertEqual(save(),'paused')
+        self.assertEqual(self.db.call('SELECT revision FROM solo_games')['rows'][0]['revision'],2)
+        for role in ('anon','authenticated'):
+            for table in ('solo_control','solo_games'):
+                self.assertFalse(self.db.call(
+                    "SELECT has_table_privilege($1,$2,'select,insert,update,delete') AS allowed",
+                    [role,table])['rows'][0]['allowed'])
+            self.assertFalse(self.db.call(
+                "SELECT has_function_privilege($1,'public.save_solo_game(text,integer,jsonb)','execute') AS allowed",
+                [role])['rows'][0]['allowed'])
+
     def test_deployment_guide_checks_installed_schema(self):
         guide = (ROOT / 'DEPLOY_FRESH.md').read_text(encoding='utf-8')
         check = guide.split('```sql')[1].split('```')[0]

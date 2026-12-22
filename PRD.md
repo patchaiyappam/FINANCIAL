@@ -10,6 +10,32 @@ Money Master is a financial life simulation for college students at a live
 competition. The administrator controls the pace while students learn through
 the financial consequences of their decisions.
 
+## Two ways to play
+
+The hosted competition uses the existing event logins, shared months and
+leaderboard. The admin starts, advances and ends that game as before.
+
+Under **Control → Solo play · Automatic**, choose a setting and select
+**Apply guest setting**. This applies only to independent games.
+
+| Setting | Start or replay | Continue a saved game |
+| --- | --- | --- |
+| Open | Yes | Yes |
+| Finish current games only | No | Yes |
+| Pause everyone (initial setting) | No | Paused until reopened |
+
+Guests select **Play solo** on the home page without an account. A game starts
+when the initial allocation is confirmed. This opens Month 2 automatically.
+Completing each following month advances only that guest. Solo play generates
+its own markets and events. Marriage is in Month 6 and married players discuss
+the family function in Month 7. Month 12 shows a personal score and net worth.
+No guest appears in the hosted roster, readiness checks or standings.
+
+Progress saves after confirmed decisions. Resume in the same browser profile.
+Clearing site data removes access. Anyone using that profile can resume the game.
+On a shared machine use separate browser profiles. Only completed games offer
+a replay, and only while open. Pausing preserves saves and completed scores.
+
 ## Game structure
 
 There are 12 months. Month 1 starts with Rs1,00,000 and the initial allocation.

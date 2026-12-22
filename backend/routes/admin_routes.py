@@ -681,3 +681,16 @@ def reset_player():
     if not uid:
         return jsonify({"error": "user_id is required."}), 400
     return _admin_action('reset', 'Player reset. They can allocate again.', uid)
+
+
+@admin_bp.post('/admin/solo')
+@admin_required
+def change_solo_access():
+    body = request.get_json(silent=True)
+    mode = body.get('mode') if isinstance(body, dict) else None
+    if mode not in ('open', 'finish', 'paused'):
+        return jsonify(error='Choose a valid guest access setting.'), 400
+    result = supabase.table('solo_control').update({'mode': mode}).eq('id', 1).execute()
+    if not result.data:
+        return jsonify(error='Solo play is unavailable.'), 503
+    return jsonify(mode=result.data[0]['mode'])

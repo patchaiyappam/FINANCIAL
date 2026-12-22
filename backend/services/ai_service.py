@@ -38,7 +38,7 @@ def llm_available() -> bool:
 # ──────────────────────────────────────────────────────────────────────────────
 # 1. INTENT EXTRACTION
 # ──────────────────────────────────────────────────────────────────────────────
-def extract_intent(text: str, proposal: dict) -> dict:
+def extract_intent(text: str, proposal: dict, *, offline=False) -> dict:
     """
     Free text -> {intent, params, ai_source}.
 
@@ -47,7 +47,7 @@ def extract_intent(text: str, proposal: dict) -> dict:
     result that fails validation is rejected outright rather than guessed at,
     because a wrong guess would spend the player's money (ADR-003).
     """
-    if llm_available():
+    if not offline and llm_available():
         try:
             raw = _anthropic_json(
                 system=(
@@ -80,7 +80,7 @@ def extract_intent(text: str, proposal: dict) -> dict:
 # ──────────────────────────────────────────────────────────────────────────────
 # 1b. ARGUMENT FEATURE EXTRACTION (Stage 3B)
 # ──────────────────────────────────────────────────────────────────────────────
-def extract_argument_features(text: str, proposal: dict) -> dict:
+def extract_argument_features(text: str, proposal: dict, *, offline=False) -> dict:
     """
     Extract structured argument features from natural language text.
 
@@ -108,7 +108,7 @@ def extract_argument_features(text: str, proposal: dict) -> dict:
         res["ai_source"] = "fallback"
         return res
 
-    if llm_available():
+    if not offline and llm_available():
         try:
             raw = _anthropic_json(
                 system=(
@@ -176,7 +176,7 @@ _FALLBACK_LINES = {
 
 
 def narrate(outcome: str, reason: str, proposal: dict, spouse_name: str,
-            satisfaction: int, dialogue_rows: list = None) -> dict:
+            satisfaction: int, dialogue_rows: list = None, *, offline=False) -> dict:
     """
     Her reply. Purely cosmetic — the outcome is already decided by the rules
     engine before this is called, and nothing here can change it.
@@ -187,7 +187,7 @@ def narrate(outcome: str, reason: str, proposal: dict, spouse_name: str,
         if matches:
             return {"line": random.choice(matches), "ai_source": "template"}
 
-    if llm_available():
+    if not offline and llm_available():
         try:
             line = _anthropic_text(
                 system=(

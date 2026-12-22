@@ -2,6 +2,10 @@
 // DASHBOARD — Main game interface with correct API endpoints
 // ============================================================================
 
+const guest = window.solo?.active;
+function gameFetch(path, options) {
+    return guest ? window.solo.send(path, options) : fetch(API_BASE_URL + '/' + path, options);
+}
 let currentUser = null;
 let currentMonth = 1;
 let currentCourtship = null;
@@ -11,6 +15,7 @@ let latestInvestmentSummary = {};
 
 // ── Auth Helper ──
 async function getAuthHeaders() {
+    if (guest) return window.solo.headers();
     const { data: { session } } = await window.supabase.auth.getSession();
     if (!session) {
         window.location.href = '/';
@@ -70,12 +75,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         return null;
     };
 
-    const session = await waitForSession();
+    if (guest && !await window.solo.initialize()) return;
+    const session = guest ? {user:{email:'Solo'}} : await waitForSession();
     if (!session) return;
 
     currentUser = session.user;
 
-    window.supabase.auth.onAuthStateChange((event, session) => {
+    if (!guest) window.supabase.auth.onAuthStateChange((event, session) => {
         if (!session) window.location.href = '/';
         else currentUser = session.user;
     });
@@ -84,7 +90,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentUser.user_metadata?.name || currentUser.email;
 
     document.getElementById('logoutBtn').addEventListener('click', async () => {
-        await window.supabase.auth.signOut();
+        if (!guest) await window.supabase.auth.signOut();
         window.location.href = '/';
     });
 
@@ -94,7 +100,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!confirm("Choose to stay single? This choice is final for this game.")) return;
             try {
                 const h = await getAuthHeaders();
-                const res = await fetch(`${API_BASE_URL}/courtship/marry`, {
+                const res = await gameFetch('courtship/marry', {
                     method: 'POST',
                     headers: h,
                     body: JSON.stringify({ choice: 'single' })
@@ -112,12 +118,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    document.getElementById('endTurnBtn').addEventListener('click', async () => {
-        if (!confirm("Lock your turn for this month? You won't be able to make more decisions until the admin advances.")) return;
+    document.getElementById('endTurnBtn').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        if (!confirm(guest ? (currentMonth === 12 ? 'Finish your game and see your score?' :
+            'Complete Month ' + currentMonth + ' and start Month ' + (currentMonth+1) + '?') :
+            "Lock your turn for this month? You won't be able to make more decisions until the admin advances.")) return;
 
+        button.disabled = true;
         try {
             const h = await getAuthHeaders();
-            const res = await fetch(`${API_BASE_URL}/lock-turn`, {
+            const res = await gameFetch('lock-turn', {
                 method: 'POST',
                 headers: h
             });
@@ -128,12 +138,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         } catch (err) {
             console.error(err);
             showToast('Failed to lock turn', 'error');
+        } finally {
+            button.disabled = false;
         }
     });
 
     await loadDashboard();
     // Stagger the first check when a whole room opens the game at once.
-    setTimeout(pollDashboard, 3000 + Math.random() * 2000);
+    if (!guest) setTimeout(pollDashboard, 3000 + Math.random() * 2000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && !isEditing()) loadDashboard();
     });
@@ -166,7 +178,7 @@ async function loadDashboard(background = false) {
         if (!headers.Authorization || task.signal.aborted) return;
         const options = { signal: task.signal, cache: 'no-store', headers };
         if (background && dashboardRevision && Date.now() - lastFullRead < 60000) {
-            const status = await fetch(`${API_BASE_URL}/game-status?watch=1`, options);
+            const status = await gameFetch('game-status?watch=1', options);
             if (status.ok) {
                 const { game, revision } = await status.json();
                 if (revision === dashboardRevision && game?.current_month === currentMonth &&
@@ -174,18 +186,18 @@ async function loadDashboard(background = false) {
             }
         }
         if (task.signal.aborted || (background && isEditing())) return;
-        const res = await fetch(`${API_BASE_URL}/dashboard`, options);
+        const res = await gameFetch('dashboard', options);
         if (task.signal.aborted) return;
 
         if (res.status === 404) {
-            window.location.href = 'allocation.html';
+            window.location.href = guest ? window.solo.url('allocation') : 'allocation.html';
             return;
         }
 
         const data = await res.json();
         if (data.error) {
             if (data.error.includes('No player state')) {
-                window.location.href = 'allocation.html';
+                window.location.href = guest ? window.solo.url('allocation') : 'allocation.html';
             }
             return;
         }
@@ -196,6 +208,12 @@ async function loadDashboard(background = false) {
         latestMonthlyExpense = Number(data.expenses?.current) || 88000;
         latestInvestmentSummary = data.investment_summary || {};
         const g = data.game;
+
+        if (guest && window.solo.render(data)) return;
+        if (guest && currentMonth !== p.month && !background) {
+            switchTab('home');
+            window.scrollTo({ top:0, behavior:'instant' });
+        }
 
         // Game ended → celebrate, then leaderboard
         if (g && g.game_status === 'ended') {
@@ -331,7 +349,10 @@ async function loadDashboard(background = false) {
         dashboardRevision = data.revision;
         lastFullRead = Date.now();
     } catch (err) {
-        if (!task.signal.aborted) console.error('Dashboard load error:', err);
+        if (!task.signal.aborted) {
+            console.error('Dashboard load error:', err);
+            if (guest) showToast('Could not load your saved game. Refresh to retry.', 'error');
+        }
         if (dashboardRequest === task) dashboardRevision = null;
     } finally {
         clearTimeout(timeout);
@@ -356,7 +377,7 @@ window.sellAsset = async function(asset) {
 
     try {
         const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/sell`, {
+        const res = await gameFetch('sell', {
             method: 'POST',
             headers: h,
             body: JSON.stringify({ asset, amount })
@@ -379,7 +400,7 @@ window.proposeMarriage = async function(archetype_id) {
     if (!confirm(`Marry this spouse? Pay ${formatINR(currentCourtship.wedding_cost)} now. Spouse income and expenses start in Month ${currentCourtship.marriage_month + 1}. Existing assets and debts join now. This choice is final for this game.`)) return;
     try {
         const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/courtship/marry`, {
+        const res = await gameFetch('courtship/marry', {
             method: 'POST',
             headers: h,
             body: JSON.stringify({ choice: archetype_id })
@@ -517,7 +538,7 @@ Available: ${formatINR(maxValue)}. Early-exit penalties may apply.`);
     }
     try {
         const headers = await getAuthHeaders();
-        const quoteRes = await fetch(`${API_BASE_URL}/investment-sale-quote`, {
+        const quoteRes = await gameFetch('investment-sale-quote', {
             method: 'POST', headers, body: JSON.stringify({ product, amount })
         });
         const quote = await quoteRes.json();
@@ -533,7 +554,7 @@ Available: ${formatINR(maxValue)}. Early-exit penalties may apply.`);
             requestId = window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
             sessionStorage.setItem(retryKey, requestId);
         }
-        const res = await fetch(`${API_BASE_URL}/sell-investment`, {
+        const res = await gameFetch('sell-investment', {
             method: 'POST', headers,
             body: JSON.stringify({ product, amount, request_id: requestId })
         });
@@ -866,7 +887,7 @@ async function refreshLoanQuote() {
     const quote = document.getElementById('loanQuote');
     if (amount <= 0) { quote.innerText = ''; return; }
     try {
-        const res = await fetch(`${API_BASE_URL}/loan/quote`, {
+        const res = await gameFetch('loan/quote', {
             method: 'POST',
             headers: await getAuthHeaders(),
             body: JSON.stringify({ amount, term_months: term })
@@ -922,7 +943,7 @@ async function submitAllocation() {
         loan_prepay: parseFloat(document.getElementById('allocPrepay').value) || 0
     };
     try {
-        const res = await fetch(`${API_BASE_URL}/allocate-month`, {
+        const res = await gameFetch('allocate-month', {
             method: 'POST',
             headers: await getAuthHeaders(),
             body: JSON.stringify(payload)
@@ -948,7 +969,7 @@ async function submitLoan() {
     const term = parseInt(document.getElementById('loanTerm').value, 10);
     btn.disabled = true;
     try {
-        const res = await fetch(`${API_BASE_URL}/loan`, {
+        const res = await gameFetch('loan', {
             method: 'POST',
             headers: await getAuthHeaders(),
             body: JSON.stringify({ amount, term_months: term })
@@ -993,7 +1014,7 @@ function renderInsurance(ins) {
 
 async function setInsurance(plan) {
     try {
-        const res = await fetch(`${API_BASE_URL}/insurance`, {
+        const res = await gameFetch('insurance', {
             method: 'POST',
             headers: await getAuthHeaders(),
             body: JSON.stringify({ plan })

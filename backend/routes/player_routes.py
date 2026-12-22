@@ -7,10 +7,7 @@ from flask import Blueprint, request, jsonify, g
 from supabase_client import supabase
 from services.auth_service import get_user_id as authenticated_id
 from services.game_service import (
-    get_game_state, get_player, get_dashboard_rows,
-    get_all_event_logs, get_active_loans,
-    get_market_scenario_row, allocation_done, allocation_key,
-    apply_player_txn, PlayerTxnError, require_playable
+    get_all_event_logs, get_market_scenario_row, allocation_key, PlayerTxnError
 )
 from services.live_reads import init_screens, screens
 from models.constants import (
@@ -20,6 +17,8 @@ from models.constants import (
     MAX_TOTAL_DEBT_MULTIPLE, MAX_EMI_TO_INCOME, INSURANCE_PLANS,
     NEGOTIATION_MAX_ROUNDS, SATISFACTION_START, FESTIVAL_EVENT
 )
+from services import solo_service
+from services import game_service as hosted
 from services import negotiation_service as negsvc
 from services import festival_service
 from services import ai_service
@@ -47,6 +46,51 @@ def get_user_id(req):
     if uid:
         g.player_id = uid
     return uid
+
+
+def player_identity(req):
+    if g.get('solo'):
+        return g.solo.data['id']
+    return get_user_id(req)
+
+
+def get_game_state():
+    return g.solo.game if g.get('solo') else hosted.get_game_state()
+
+
+def get_player(uid):
+    return g.solo.player if g.get('solo') else hosted.get_player(uid)
+
+
+def get_active_loans(uid):
+    return g.solo.loans if g.get('solo') else hosted.get_active_loans(uid)
+
+
+def allocation_done(uid, month):
+    if g.get('solo'):
+        return g.solo.has_action(month, allocation_key(month))
+    return hosted.allocation_done(uid, month)
+
+
+def require_playable(uid):
+    if g.get('solo'):
+        if g.solo.game['game_status'] != 'active':
+            return None, None, ('Solo play is unavailable.', 409)
+        return g.solo.player, g.solo.game, None
+    return hosted.require_playable(uid)
+
+
+def apply_player_txn(*args, **kwargs):
+    if g.get('solo'):
+        return g.solo.apply(*args, **kwargs)
+    return hosted.apply_player_txn(*args, **kwargs)
+
+
+def save_log(row):
+    if g.get('solo'):
+        g.solo.log(row)
+    else:
+        supabase.table('player_month_log').insert(row).execute()
 
 
 def _finite_amount(data, key, default=0.0):
@@ -91,7 +135,7 @@ def get_case_study():
 # ──────────────────────────────────────────────
 @player_bp.route('/allocate', methods=['POST'])
 def allocate_month1():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -207,7 +251,11 @@ def allocate_month1():
     }
 
     try:
-        new_state = supabase.rpc('initialize_player', {'p_state': new_state}).execute().data
+        if g.get('solo'):
+            g.solo.initialize(new_state)
+            new_state = g.solo.player
+        else:
+            new_state = supabase.rpc('initialize_player', {'p_state': new_state}).execute().data
     except Exception as e:
         if 'PLAYER_ABSENT' in str(e):
             return jsonify(error='Marked absent. Ask your host to restore your place in Month 1.'), 409
@@ -225,12 +273,16 @@ def allocate_month1():
 # ──────────────────────────────────────────────
 @player_bp.route('/dashboard', methods=['GET'])
 def get_dashboard():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
-    revision = screens().version(user_id)
-    rows = get_dashboard_rows(user_id)
+    if g.get('solo'):
+        revision = g.solo.version
+        rows = dict(g.solo.data, player_loans=g.solo.loans)
+    else:
+        revision = screens().version(user_id)
+        rows = hosted.get_dashboard_rows(user_id)
     player = rows.get('player_state')
     if not player:
         return jsonify({"error": "No player state found"}), 404
@@ -296,7 +348,7 @@ def get_dashboard():
 
     # ── Market scenario for the month just played (what happened and WHY) ──
     month = int(player.get('month') or 1)
-    scenario_row = get_market_scenario_row(month)
+    scenario_row = None if g.get('solo') else get_market_scenario_row(month)
     if scenario_row:
         market = {
             "name": scenario_row.get('name'),
@@ -388,7 +440,7 @@ def _dashboard_negotiation(user_id, player, game):
 # ──────────────────────────────────────────────
 @player_bp.route('/allocate-month', methods=['POST'])
 def allocate_month():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -510,7 +562,7 @@ def allocate_month():
 
     # Best-effort allocation record (audit/dashboard display; not a balance).
     try:
-        supabase.table('player_month_allocations').insert({
+        record = {
             "user_id": user_id,
             "month": month,
             "available_cash": round(available, 2),
@@ -520,7 +572,11 @@ def allocate_month():
             "investment_allocations": {key: round(value, 2) for key, value in investment_allocations.items() if value > 0},
             "to_loan_prepay": round(to_prepay, 2),
             "kept_as_cash": round(keep_cash, 2)
-        }).execute()
+        }
+        if g.get('solo'):
+            g.solo.data['player_month_allocations'].append(record)
+        else:
+            supabase.table('player_month_allocations').insert(record).execute()
     except Exception as e:
         print(f"DEBUG: allocation record insert failed: {e}")
 
@@ -542,7 +598,7 @@ def allocate_month():
 # ──────────────────────────────────────────────
 @player_bp.route('/insurance', methods=['POST'])
 def set_insurance():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -579,7 +635,7 @@ def set_insurance():
 # ──────────────────────────────────────────────
 @player_bp.route('/loan', methods=['POST'])
 def take_loan():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -666,7 +722,7 @@ def take_loan():
 # ──────────────────────────────────────────────
 @player_bp.route('/loan/quote', methods=['POST'])
 def loan_quote():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -720,7 +776,7 @@ def _negotiation_context(user_id, player, game):
         return None, "She has nothing to raise this month."
 
     try:
-        rows = (supabase.table('player_negotiations')
+        rows = g.solo.data['negotiations'] if g.get('solo') else (supabase.table('player_negotiations')
                 .select('*').eq('user_id', user_id).eq('month', month)
                 .order('round').execute().data or [])
     except Exception:
@@ -743,7 +799,7 @@ def _negotiation_context(user_id, player, game):
 @player_bp.route('/negotiate', methods=['POST'])
 def negotiate_interpret():
     """STEP 1 — interpret only. No money moves here."""
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -758,21 +814,25 @@ def negotiate_interpret():
 
     text = (request.json or {}).get('message', '')
     try:
-        extracted = ai_service.extract_intent(text, ctx['proposal'])
-        arg_features = ai_service.extract_argument_features(text, ctx['proposal'])
+        extracted = ai_service.extract_intent(text, ctx['proposal'], offline=bool(g.get('solo')))
+        arg_features = ai_service.extract_argument_features(text, ctx['proposal'], offline=bool(g.get('solo')))
     except IntentError as e:
         # Rejected, never guessed. Hand it back for rephrasing.
         return jsonify({"error": str(e), "needs_rephrase": True}), 400
 
     try:
-        saved = supabase.table('player_negotiations').insert({
+        interpretation = {
             "user_id": user_id, "month": ctx['month'], "round": ctx['round'],
             "raw_text": text, "intent": extracted['intent'],
             "params": extracted['params'], "confirmed": False,
             "rule_input": {"argument_features": arg_features},
             "outcome": "pending", "ai_source": extracted['ai_source'],
-        }).execute()
-        pending_id = saved.data[0]['id']
+        }
+        if g.get('solo'):
+            pending_id = g.solo.save_message(interpretation)
+        else:
+            saved = supabase.table('player_negotiations').insert(interpretation).execute()
+            pending_id = saved.data[0]['id']
     except Exception as e:
         print(f"DEBUG: negotiation audit insert failed: {e}")
         return jsonify({'error': 'Could not save the interpretation. Please send your message again.'}), 503
@@ -809,7 +869,7 @@ def _confirmation_text(extracted, proposal):
 @player_bp.route('/negotiate/commit', methods=['POST'])
 def negotiate_commit():
     """STEP 2 — the player confirmed. NOW the rules engine decides."""
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -838,12 +898,14 @@ def negotiate_commit():
     # interpretation write was lost, the player simply re-sends via chat, which
     # re-creates the pending row: self-healing, never a money hole.
     try:
-        pending = (supabase.table('player_negotiations')
+        pending = ([r for r in ctx['history'] if not r['confirmed'] and r['round'] == ctx['round']
+                    and r['intent'] == intent and r['outcome'] == 'pending'] if g.get('solo') else
+                   (supabase.table('player_negotiations')
                    .select('*')
                    .eq('user_id', user_id).eq('month', ctx['month'])
                    .eq('round', ctx['round']).eq('intent', intent)
                    .eq('confirmed', False).eq('outcome', 'pending')
-                   .execute().data or [])
+                   .execute().data or []))
     except Exception:
         pending = []
     pending = [row for row in pending if row.get('params') == params]
@@ -927,14 +989,14 @@ def negotiate_commit():
     new_sat = updated['spouse_satisfaction']
 
     try:
-        dialogue = (supabase.table('spouse_dialogue').select('*')
+        dialogue = [] if g.get('solo') else (supabase.table('spouse_dialogue').select('*')
                     .eq('archetype_id', ctx['archetype']).execute().data or [])
     except Exception:
         dialogue = []
 
     spouse_name = ARCHETYPES.get(ctx['archetype'], {}).get('name', 'Your spouse')
     voice = ai_service.narrate(result['outcome'], result['reason'], ctx['proposal'],
-                               spouse_name, new_sat, dialogue)
+                               spouse_name, new_sat, dialogue, offline=bool(g.get('solo')))
 
     return jsonify({
         "outcome": result['outcome'],
@@ -956,7 +1018,7 @@ def negotiate_commit():
 # ──────────────────────────────────────────────
 @player_bp.route('/lock-turn', methods=['POST'])
 def lock_turn():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -983,7 +1045,7 @@ def lock_turn():
     if month == MARRIAGE_MONTH and not player.get('spouse_archetype'):
         return jsonify({"error": "Your family has arranged marriage introductions. Choose a spouse or stay single before continuing."}), 409
     if month == FESTIVAL_EVENT["month"] and player.get('spouse_archetype') not in (None, 'single'):
-        rows = (supabase.table('player_negotiations').select('*')
+        rows = g.solo.data['negotiations'] if g.get('solo') else (supabase.table('player_negotiations').select('*')
                 .eq('user_id', user_id).eq('month', month).execute().data or [])
         if not any(r.get('confirmed') and r.get('outcome') in
                    ('accepted_full', 'accepted_counter', 'refused', 'delayed', 'auto_resolved') for r in rows):
@@ -1003,7 +1065,7 @@ def lock_turn():
 # ──────────────────────────────────────────────
 @player_bp.route('/sell', methods=['POST'])
 def sell_asset():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1048,17 +1110,19 @@ def sell_asset():
     # requests could both pass the stale Python-side check above and both
     # insert a player_sales row, crediting cash twice for one sale.
     try:
-        result = supabase.rpc('sell_asset_atomic', {
-            "p_user_id": user_id,
-            "p_asset_type": asset_type,
-            "p_amount": amount_to_sell,
-            "p_month": player['month'],
-            "p_penalty_rate": SELL_PENALTY_RATE
-        }).execute()
+        if g.get('solo'):
+            data = g.solo.sell(asset_type, amount_to_sell, SELL_PENALTY_RATE)
+        else:
+            data = supabase.rpc('sell_asset_atomic', {
+                "p_user_id": user_id,
+                "p_asset_type": asset_type,
+                "p_amount": amount_to_sell,
+                "p_month": player['month'],
+                "p_penalty_rate": SELL_PENALTY_RATE
+            }).execute().data or {}
     except Exception as e:
         return jsonify({"error": f"Sale failed: {e}"}), 400
 
-    data = result.data or {}
     penalty = float(data.get('penalty', amount_to_sell * SELL_PENALTY_RATE))
     receive_val = float(data.get('cash_to_receive', amount_to_sell - penalty))
 
@@ -1074,7 +1138,7 @@ def sell_asset():
 # ──────────────────────────────────────────────
 @player_bp.route('/investment-sale-quote', methods=['POST'])
 def investment_sale_quote():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
     player, game, err = require_playable(user_id)
@@ -1102,7 +1166,7 @@ def investment_sale_quote():
 
 @player_bp.route('/sell-investment', methods=['POST'])
 def sell_investment_asset():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
     player, game, err = require_playable(user_id)
@@ -1179,7 +1243,7 @@ def get_leaderboard():
 # ──────────────────────────────
 @player_bp.route('/event-history', methods=['GET'])
 def event_history():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1193,7 +1257,7 @@ def event_history():
 
 @player_bp.route('/courtship/reveal', methods=['POST'])
 def courtship_reveal():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1261,7 +1325,7 @@ def _get_revealed_value(archetype_id, trait_key):
 
 @player_bp.route('/courtship/marry', methods=['POST'])
 def courtship_marry():
-    user_id = get_user_id(request)
+    user_id = player_identity(request)
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1301,12 +1365,12 @@ def courtship_marry():
                 return jsonify({"error": "Player state not found"}), 404
             return jsonify({"error": "Could not process. No changes made."}), 400
         try:
-            supabase.table('player_month_log').insert({
+            save_log({
                 "user_id": user_id, "month": MARRIAGE_MONTH,
                 "starting_cash": cash, "ending_cash": cash,
                 "net_worth": player.get('net_worth', 0),
                 "summary": "💍 You chose to stay single and focus on your individual goals."
-            }).execute()
+            })
         except Exception as e:
             print(f"DEBUG: single month_log insert failed: {e}")
         return jsonify({"message": "You chose to stay single.", "spouse_archetype": "single"})
@@ -1394,11 +1458,11 @@ def courtship_marry():
         f"Monthly spouse income {spouse_income:,} and expenses {spouse_expense:,} start in Month {MARRIAGE_MONTH + 1}."
     )
     try:
-        supabase.table('player_month_log').insert({
+        save_log({
             "user_id": user_id, "month": MARRIAGE_MONTH,
             "starting_cash": player['cash'], "ending_cash": round(proj_cash, 2),
             "net_worth": round(net_worth, 2), "summary": summary
-        }).execute()
+        })
     except Exception as e:
         print(f"DEBUG: marriage month_log insert failed: {e}")
 
@@ -1407,3 +1471,30 @@ def courtship_marry():
         "spouse_archetype": choice,
         "state": updates
     })
+
+
+# Guest endpoints have no hosted identity. Keep an explicit allowlist so a new
+# hosted action can never be reached as a guest by accident.
+_SOLO_GET = {'dashboard': get_dashboard, 'game-status': get_status}
+_SOLO_POST = {
+    'allocate': allocate_month1, 'allocate-month': allocate_month, 'lock-turn': lock_turn,
+    'sell': sell_asset, 'loan': take_loan, 'loan/quote': loan_quote, 'insurance': set_insurance,
+    'investment-sale-quote': investment_sale_quote, 'sell-investment': sell_investment_asset,
+    'courtship/marry': courtship_marry, 'negotiate': negotiate_interpret,
+    'negotiate/commit': negotiate_commit,
+}
+
+
+@player_bp.get('/solo/access')
+def solo_access():
+    response = jsonify(mode=solo_service.access(supabase))
+    response.cache_control.no_store = True
+    return response
+
+
+@player_bp.route('/solo/<path:action>', methods=['GET','POST'])
+def solo_action(action):
+    handler = (_SOLO_POST if request.method == 'POST' else _SOLO_GET).get(action)
+    if not handler:
+        return jsonify(error='Unknown solo action.'), 404
+    return solo_service.run(supabase, action, handler)

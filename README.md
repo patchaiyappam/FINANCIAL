@@ -1,11 +1,37 @@
 # Money Master
 
-Money Master is a live, admin-paced financial simulation for students. Players
+Money Master is a financial simulation with hosted and solo play for students. Players
 start with Rs1,00,000 and manage 12 months of income, expenses, investments, debt,
 insurance, emergencies, marriage and spouse negotiations. The winner is ranked by
 Financial Health Score, with net worth used only to break ties.
 
-## Current implementation
+## Two ways to play
+
+The hosted competition uses the existing event logins, shared months and
+leaderboard. The admin starts, advances and ends that game as before.
+
+Under **Control → Solo play · Automatic**, choose a setting and select
+**Apply guest setting**. This applies only to independent games.
+
+| Setting | Start or replay | Continue a saved game |
+| --- | --- | --- |
+| Open | Yes | Yes |
+| Finish current games only | No | Yes |
+| Pause everyone (initial setting) | No | Paused until reopened |
+
+Guests select **Play solo** on the home page without an account. A game starts
+when the initial allocation is confirmed. This opens Month 2 automatically.
+Completing each following month advances only that guest. Solo play generates
+its own markets and events. Marriage is in Month 6 and married players discuss
+the family function in Month 7. Month 12 shows a personal score and net worth.
+No guest appears in the hosted roster, readiness checks or standings.
+
+Progress saves after confirmed decisions. Resume in the same browser profile.
+Clearing site data removes access. Anyone using that profile can resume the game.
+On a shared machine use separate browser profiles. Only completed games offer
+a replay, and only while open. Pausing preserves saves and completed scores.
+
+## Hosted competition
 
 The static HTML/JavaScript frontend calls Flask routes. Python engines decide
 financial outcomes. Supabase stores state and runs atomic database transactions.
