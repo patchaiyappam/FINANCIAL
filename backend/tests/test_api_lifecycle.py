@@ -110,6 +110,26 @@ class ApiLifecycleTests(unittest.TestCase):
         self.post('/next-month', {'expected_month': 2})
         self.assertEqual(self.state()['month'], 3)
 
+    def test_other_tab_sees_only_its_own_player_changes(self):
+        from routes import player_routes
+        from flask import g
+        def identity(req):
+            g.player_id = req.headers.get('Authorization')
+            return g.player_id
+        def watch(uid):
+            return self.client.get('/game-status?watch=1', headers={'Authorization':uid}).get_json()['revision']
+        self.allocate_first()
+        self.post('/next-month', {'expected_month': 1})
+        with patch.object(player_routes, 'get_user_id', identity):
+            first, other = watch(UID), watch('other')
+            self.assertEqual(self.client.post('/allocate-month', headers={'Authorization':UID},json={}).status_code, 200)
+            second = watch(UID)
+            self.assertNotEqual(first, second)
+            self.assertEqual(self.client.post('/lock-turn', headers={'Authorization':UID},json={}).status_code, 200)
+            self.assertNotEqual(second, watch(UID))
+            self.assertEqual(other, watch('other'))
+            self.assertEqual(watch(UID), self.client.get('/dashboard', headers={'Authorization':UID}).get_json()['revision'])
+
     def test_public_watch_and_private_dashboard(self):
         watch = '/game-status?watch=1'
         board = '/leaderboard?live=1'

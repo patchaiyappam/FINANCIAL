@@ -1,13 +1,13 @@
 """Short-lived, process-local reads for public screens only.
 
 Each slot allows one reader to refresh it. Never use this for authorization,
-player data, or the checks that permit a write.
+player balances, or the checks that permit a write.
 """
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
-from flask import current_app, request
+from flask import current_app, request, g
 from services import game_service
 
 
@@ -34,6 +34,20 @@ class Screens:
         self.status = SharedRead()
         self.board = SharedRead()
         self.revision = uuid4().hex
+        self.player_changes = {}
+        self.changes_lock = Lock()
+
+    def version(self, uid=None):
+        with self.changes_lock:
+            return self.revision + self.player_changes.get(uid, '')
+
+    def changed(self, uid=None):
+        with self.changes_lock:
+            if uid is None:
+                self.revision = uuid4().hex
+                self.player_changes.clear()
+            else:
+                self.player_changes[uid] = uuid4().hex
 
     def game(self):
         return self.status.read(game_service.get_game_state)
@@ -51,10 +65,16 @@ def init_screens(app):
 
     @app.after_request
     def refresh_after_write(response):
-        if request.method in ('POST', 'DELETE', 'PATCH', 'PUT'):
+        if request.method not in ('POST', 'DELETE', 'PATCH', 'PUT'):
+            return response
+        if request.endpoint in ('player.loan_quote', 'player.investment_sale_quote'):
+            return response
+        if 200 <= response.status_code < 300 or response.status_code >= 500:
             live.board.clear()
             if request.blueprint == 'admin':
                 live.status.clear()
                 # Same-month corrections and resets must wake player screens too.
-                live.revision = uuid4().hex
+                live.changed()
+            elif g.get('player_id'):
+                live.changed(g.player_id)
         return response

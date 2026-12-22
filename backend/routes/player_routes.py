@@ -3,9 +3,9 @@
 # =============================================================================
 
 import math
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, g
 from supabase_client import supabase
-from services.auth_service import get_user_id
+from services.auth_service import get_user_id as authenticated_id
 from services.game_service import (
     get_game_state, get_player, get_dashboard_rows,
     get_all_event_logs, get_active_loans,
@@ -42,6 +42,13 @@ def setup_live_reads(state):
     init_screens(state.app)
 
 
+def get_user_id(req):
+    uid = authenticated_id(req)
+    if uid:
+        g.player_id = uid
+    return uid
+
+
 def _finite_amount(data, key, default=0.0):
     """Parse a currency amount and reject NaN, infinity and sub-cent values."""
     value = float(data.get(key, default) or 0)
@@ -57,8 +64,14 @@ def _finite_amount(data, key, default=0.0):
 def get_status():
     if request.args.get('watch') == '1':
         live = screens()
-        revision = live.revision
-        return jsonify(game=live.game(), revision=revision)
+        uid = None
+        if 'Authorization' in request.headers:
+            uid = get_user_id(request)
+            if not uid:
+                return jsonify(error="Unauthorized"), 401
+        response = jsonify(game=live.game(), revision=live.version(uid))
+        response.cache_control.no_store = True
+        return response
     return jsonify(get_game_state())
 
 
@@ -216,7 +229,7 @@ def get_dashboard():
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
-    revision = screens().revision
+    revision = screens().version(user_id)
     rows = get_dashboard_rows(user_id)
     player = rows.get('player_state')
     if not player:

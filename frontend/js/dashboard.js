@@ -162,7 +162,9 @@ async function loadDashboard(background = false) {
     const timeout = setTimeout(() => task.abort(), 60000);
     if (!background) dashboardRevision = null;
     try {
-        const options = { signal: task.signal, cache: 'no-store' };
+        const headers = await getAuthHeaders();
+        if (!headers.Authorization || task.signal.aborted) return;
+        const options = { signal: task.signal, cache: 'no-store', headers };
         if (background && dashboardRevision && Date.now() - lastFullRead < 60000) {
             const status = await fetch(`${API_BASE_URL}/game-status?watch=1`, options);
             if (status.ok) {
@@ -172,8 +174,7 @@ async function loadDashboard(background = false) {
             }
         }
         if (task.signal.aborted || (background && isEditing())) return;
-        const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/dashboard`, { ...options, headers: h });
+        const res = await fetch(`${API_BASE_URL}/dashboard`, options);
         if (task.signal.aborted) return;
 
         if (res.status === 404) {
@@ -191,8 +192,6 @@ async function loadDashboard(background = false) {
 
         if (task.signal.aborted || (background && isEditing())) return;
         const p = data.player;
-        // Only mark a snapshot current after every panel has rendered.
-
         latestPlayerSnapshot = p;
         latestMonthlyExpense = Number(data.expenses?.current) || 88000;
         latestInvestmentSummary = data.investment_summary || {};
