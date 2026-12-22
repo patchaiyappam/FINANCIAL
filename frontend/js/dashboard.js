@@ -132,22 +132,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     await loadDashboard();
-    // The dashboard polls every 5s. Without this guard the poll re-rendered the
-    // allocation and loan inputs mid-keystroke and wiped whatever the player had
-    // typed — the single most infuriating bug in the old UI.
-    setInterval(() => {
-        if (isEditing()) return;
-        loadDashboard();
-    }, 5000);
+    // Stagger the first check when a whole room opens the game at once.
+    setTimeout(pollDashboard, 3000 + Math.random() * 2000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !isEditing()) loadDashboard();
+    });
 });
 
-// ══════════════════════════════════════════════
-// LOAD DASHBOARD DATA
-// ══════════════════════════════════════════════
-async function loadDashboard() {
+let dashboardRequest = null;
+let dashboardRevision = null;
+let lastFullRead = 0;
+
+async function pollDashboard() {
     try {
+        if (!document.hidden && !isEditing() && !dashboardRequest) {
+            await loadDashboard(true);
+        }
+    } finally {
+        setTimeout(pollDashboard, 5000);
+    }
+}
+
+// A manual or post-action read always supersedes an older automatic check.
+async function loadDashboard(background = false) {
+    if (background && dashboardRequest) return;
+    dashboardRequest?.abort();
+    const task = new AbortController();
+    dashboardRequest = task;
+    const timeout = setTimeout(() => task.abort(), 60000);
+    if (!background) dashboardRevision = null;
+    try {
+        const options = { signal: task.signal, cache: 'no-store' };
+        if (background && dashboardRevision && Date.now() - lastFullRead < 60000) {
+            const status = await fetch(`${API_BASE_URL}/game-status?watch=1`, options);
+            if (status.ok) {
+                const { game, revision } = await status.json();
+                if (revision === dashboardRevision && game?.current_month === currentMonth &&
+                    game.game_status === 'active') return;
+            }
+        }
+        if (task.signal.aborted || (background && isEditing())) return;
         const h = await getAuthHeaders();
-        const res = await fetch(`${API_BASE_URL}/dashboard`, { headers: h });
+        const res = await fetch(`${API_BASE_URL}/dashboard`, { ...options, headers: h });
+        if (task.signal.aborted) return;
 
         if (res.status === 404) {
             window.location.href = 'allocation.html';
@@ -162,7 +189,10 @@ async function loadDashboard() {
             return;
         }
 
+        if (task.signal.aborted || (background && isEditing())) return;
         const p = data.player;
+        // Only mark a snapshot current after every panel has rendered.
+
         latestPlayerSnapshot = p;
         latestMonthlyExpense = Number(data.expenses?.current) || 88000;
         latestInvestmentSummary = data.investment_summary || {};
@@ -299,8 +329,14 @@ async function loadDashboard() {
             statusBanner.style.display = 'none';
         }
 
+        dashboardRevision = data.revision;
+        lastFullRead = Date.now();
     } catch (err) {
-        console.error('Dashboard load error:', err);
+        if (!task.signal.aborted) console.error('Dashboard load error:', err);
+        if (dashboardRequest === task) dashboardRevision = null;
+    } finally {
+        clearTimeout(timeout);
+        if (dashboardRequest === task) dashboardRequest = null;
     }
 }
 
@@ -391,7 +427,7 @@ const LOAN_IDS = ['loanAmount', 'loanTerm'];
 function isEditing() {
     const el = document.activeElement;
     if (!el) return false;
-    return ALLOC_IDS.includes(el.id) || LOAN_IDS.includes(el.id);
+    return ALLOC_IDS.includes(el.id) || LOAN_IDS.includes(el.id) || el.matches('input, textarea, select, [contenteditable=true]');
 }
 
 function pctText(v) {

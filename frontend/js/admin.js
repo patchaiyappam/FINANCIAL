@@ -101,11 +101,19 @@ document.addEventListener('DOMContentLoaded', () => {
     loadPlayers();
 
     // ── Poll game status ──
+    let statusPending = false;
+    let statusQueued = false;
     async function tickStatus() {
+        if (statusPending) {
+            statusQueued = true;
+            return;
+        }
+        statusPending = true;
         try {
-            const res = await fetch(`${API_BASE_URL}/game-status`);
+            const res = await fetch(`${API_BASE_URL}/game-status?watch=1`, {signal: AbortSignal.timeout(30000)});
             if (res.ok) {
-                const data = await res.json();
+                const status = await res.json();
+                const data = status.game || status;
                 const badge = data.game_status === 'active'
                     ? `<span style="color: var(--accent-emerald);">● ACTIVE</span>`
                     : data.game_status === 'ended'
@@ -136,9 +144,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         } catch (e) { console.error('Status poll failed', e); }
+        finally {
+            statusPending = false;
+            if (statusQueued) {
+                statusQueued = false;
+                tickStatus();
+            }
+        }
     }
 
-    setInterval(tickStatus, 3000);
+    setInterval(() => { if (!statusPending) tickStatus(); }, 3000);
     tickStatus();
 
     // ── Start Game ──

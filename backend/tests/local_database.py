@@ -86,6 +86,9 @@ class Query:
         return self
 
     def eq(self, key, value):
+        if key == 'player_loans.status' and self.name == 'users' and value == 'active':
+            self.active_only = True
+            return self
         self.filters.append((key, '=', value))
         return self
 
@@ -126,7 +129,17 @@ class Query:
         elif self.mode == 'delete':
             sql = f'DELETE FROM {table}'
         else:
-            # PostgREST embeds users(name); reproduce that one route contract.
+            if self.name == 'users' and self.columns.startswith('player_state(*)'):
+                # Match PostgREST's to-one state and to-many child relationships.
+                assert self.active_only
+                tables = re.findall(r'(player_\w+)\(', self.columns)
+                parts = ['(SELECT row_to_json(s) FROM player_state s WHERE s.user_id=users.id) AS player_state']
+                for name in tables[1:]:
+                    active = " AND t.status='active'" if name == 'player_loans' else ''
+                    parts.append(f"(SELECT coalesce(json_agg(t),'[]') FROM {ident(name)} t "
+                                 f"WHERE t.user_id=users.id{active}) AS {ident(name)}")
+                self.columns = ','.join(parts)
+            # PostgREST also embeds the display name in leaderboard results.
             cols = self.columns.replace('users(name)', "(SELECT json_build_object('name',name) FROM public.users WHERE id=user_id) AS users")
             cols = cols.replace('users(name, email)', "(SELECT json_build_object('name',name,'email',email) FROM public.users WHERE id=user_id) AS users")
             sql = f'SELECT {cols} FROM {table}'

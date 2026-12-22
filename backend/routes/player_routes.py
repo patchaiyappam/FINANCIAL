@@ -7,11 +7,12 @@ from flask import Blueprint, request, jsonify
 from supabase_client import supabase
 from services.auth_service import get_user_id
 from services.game_service import (
-    get_game_state, get_player, get_total_loans,
-    get_trust_scores, get_all_event_logs, get_active_loans,
-    get_market_scenario_row, get_month_allocation, allocation_done, allocation_key,
-    action_done, apply_player_txn, PlayerTxnError, require_playable
+    get_game_state, get_player, get_dashboard_rows,
+    get_all_event_logs, get_active_loans,
+    get_market_scenario_row, allocation_done, allocation_key,
+    apply_player_txn, PlayerTxnError, require_playable
 )
+from services.live_reads import init_screens, screens
 from models.constants import (
     INITIAL_BUDGET, SELL_PENALTY_RATE, BIKE_DOWN_PAYMENT,
     LIFESTYLE_COSTS, ARCHETYPES, WEDDING_COST, SPOUSE_BASE_EXPENSE, MARRIAGE_MONTH,
@@ -36,6 +37,11 @@ from engine.investment_engine import (
 player_bp = Blueprint('player', __name__)
 
 
+@player_bp.record_once
+def setup_live_reads(state):
+    init_screens(state.app)
+
+
 def _finite_amount(data, key, default=0.0):
     """Parse a currency amount and reject NaN, infinity and sub-cent values."""
     value = float(data.get(key, default) or 0)
@@ -49,8 +55,11 @@ def _finite_amount(data, key, default=0.0):
 # ──────────────────────────────────────────────
 @player_bp.route('/game-status', methods=['GET'])
 def get_status():
-    game = get_game_state()
-    return jsonify(game)
+    if request.args.get('watch') == '1':
+        live = screens()
+        revision = live.revision
+        return jsonify(game=live.game(), revision=revision)
+    return jsonify(get_game_state())
 
 
 # ──────────────────────────────────────────────
@@ -207,19 +216,23 @@ def get_dashboard():
     if not user_id:
         return jsonify({"error": "Unauthorized"}), 401
 
-    player = get_player(user_id)
+    revision = screens().revision
+    rows = get_dashboard_rows(user_id)
+    player = rows.get('player_state')
     if not player:
         return jsonify({"error": "No player state found"}), 404
 
-    player['loans'] = get_total_loans(user_id)
+    loans_detail = rows['player_loans']
+    outstanding = sum(float(loan['current_amount']) for loan in loans_detail)
+    player['loans'] = round(outstanding, 2)
     # Derived values are refreshed from the same authoritative snapshot scorer
     # used by the final leaderboard, so purchases, sales and other live actions
     # are reflected before the next monthly roll.
     from engine.scoring import score_player_snapshot
     player.update(score_player_snapshot(player))
     game = get_game_state()
-    trust_scores = get_trust_scores(user_id)
-    event_logs = get_all_event_logs(user_id)
+    trust_scores = rows['player_relative_score']
+    event_logs = sorted(rows['player_month_log'], key=lambda row: row['month'])
     portfolio = normalize_portfolio(player.get('investment_portfolio') or {})
     portfolio_total = portfolio_value(portfolio)
     portfolio_principal = sum(float(lot['principal']) for lots in portfolio.values() for lot in lots)
@@ -242,7 +255,7 @@ def get_dashboard():
     }
 
     # ── Courtship & Spouse metadata ──
-    revealed_rows = supabase.table('player_spouse_reveals').select('*').eq('user_id', user_id).execute().data or []
+    revealed_rows = rows['player_spouse_reveals']
     for row in revealed_rows:
         row['revealed_value'] = _get_revealed_value(row['archetype_id'], row['trait_key'])
     
@@ -284,8 +297,7 @@ def get_dashboard():
         market = resolve_market_scenario(month, None, game_auto)
 
     # ── Loan detail (the dashboard previously showed only a balance number) ──
-    loans_detail = get_active_loans(user_id)
-    outstanding = sum(float(l['current_amount']) for l in loans_detail)
+    actions = {a['action_key'] for a in rows['player_month_actions'] if a['month'] == month}
     debt_cap = MONTHLY_INCOME * MAX_TOTAL_DEBT_MULTIPLE
     existing_emi = sum(float(l.get('emi') or 0) for l in loans_detail)
     loan_info = {
@@ -298,18 +310,19 @@ def get_dashboard():
         "interest_rate": LOAN_INTEREST_RATE,
         "term_options": LOAN_TERM_OPTIONS,
         "min_amount": LOAN_MIN_AMOUNT,
-        "can_borrow_this_month": not action_done(user_id, month, f"loan:{month}")
+        "can_borrow_this_month": f"loan:{month}" not in actions
     }
 
     # ── Allocation status: what the player must still do this round ──
     allocation = {
         "required": month >= 2 and float(player.get('cash', 0)) > 0.5,
-        "done": allocation_done(user_id, month),
+        "done": allocation_key(month) in actions,
         "available_cash": round(float(player.get('cash', 0)), 2),
-        "record": get_month_allocation(user_id, month)
+        "record": next((r for r in rows['player_month_allocations'] if r['month'] == month), None)
     }
 
-    return jsonify({
+    response = jsonify({
+        "revision": revision,
         "player": player,
         "game": game,
         "choices": [],
@@ -327,6 +340,8 @@ def get_dashboard():
         "investment_summary": investment_summary,
         "negotiation": _dashboard_negotiation(user_id, player, game)
     })
+    response.cache_control.no_store = True
+    return response
 
 
 def _dashboard_negotiation(user_id, player, game):
@@ -424,7 +439,7 @@ def allocate_month():
     keep_cash = round(available - invested, 2)
 
     # ── Loan prepayment: cannot prepay more than is outstanding ──
-    active_loans = get_active_loans(user_id)
+    active_loans = get_active_loans(user_id) if to_prepay else []
     outstanding = sum(float(l['current_amount']) for l in active_loans)
     if to_prepay > round(outstanding, 2):
         return jsonify({
@@ -1138,6 +1153,9 @@ def retired_action():
 # ──────────────────────────────
 @player_bp.route('/leaderboard', methods=['GET'])
 def get_leaderboard():
+    if request.args.get('live') == '1':
+        live = screens()
+        return jsonify(game=live.game(), standings=live.standings())
     from services.game_service import get_leaderboard
     data = get_leaderboard()
     return jsonify(data)

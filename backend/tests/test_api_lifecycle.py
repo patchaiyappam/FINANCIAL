@@ -110,6 +110,37 @@ class ApiLifecycleTests(unittest.TestCase):
         self.post('/next-month', {'expected_month': 2})
         self.assertEqual(self.state()['month'], 3)
 
+    def test_public_watch_and_private_dashboard(self):
+        watch = '/game-status?watch=1'
+        board = '/leaderboard?live=1'
+        self.assertEqual(self.client.get('/dashboard').status_code, 404)
+        self.assertEqual(self.client.get(board).get_json()['standings'], [])
+        self.allocate_first()
+        with patch.object(self.db, 'call', wraps=self.db.call) as calls:
+            response = self.client.get('/dashboard')
+            self.assertLessEqual(calls.call_count, 3)
+        self.assertTrue(response.cache_control.no_store)
+        first = response.get_json()
+        self.assertEqual(first['player']['user_id'], UID)
+        self.assertEqual(first['revision'], self.client.get(watch).get_json()['revision'])
+        public = self.client.get(board).get_json()
+        self.assertEqual(public['standings'], self.client.get('/leaderboard').get_json())
+        self.assertNotIn(UID, json.dumps(public))
+        self.post('/admin/update-player', {'user_id': UID, 'cash': 50000})
+        self.assertNotEqual(first['revision'], self.client.get(watch).get_json()['revision'])
+        self.assertEqual(self.client.get('/dashboard').get_json()['player']['cash'], 50000)
+        self.post('/next-month', {'expected_month': 1})
+        self.assertEqual(self.client.get(board).get_json()['game']['current_month'], 2)
+        self.post('/allocate-month', {'stocks': 100})
+        data = self.client.get('/dashboard').get_json()
+        self.assertTrue(data['allocation']['done'])
+        self.assertEqual(data['allocation']['record']['to_stocks'], 100)
+        self.post('/lock-turn')
+        self.post('/next-month', {'expected_month': 2})
+        data = self.client.get('/dashboard').get_json()
+        self.assertFalse(data['allocation']['done'])
+        self.assertIsNone(data['allocation']['record'])
+
     def test_admin_correction_updates_live_loan_and_snapshot(self):
         self.allocate_first()
         self.post('/next-month', {'expected_month': 1})

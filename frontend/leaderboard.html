@@ -170,32 +170,28 @@
 
             async function fetchLeaderboard() {
                 try {
-                    // Game status
-                    try {
-                        const statusRes = await fetch(`${API_BASE_URL}/game-status`);
-                        if (statusRes.ok) {
-                            const game = await statusRes.json();
-                            if (game.game_status === 'ended') {
-                                title.innerText = 'Final Results';
-                                title.className = 'display-hero';
-                                title.style.color = 'var(--accent-amber)';
-                                title.style['-webkit-text-fill-color'] = 'unset';
-                                subtitle.innerText = `Final standings at Month ${game.current_month} · Top 50 by Financial Health Score`;
-                                liveIndicator.style.display = 'none';
-                            } else {
-                                title.innerText = game.game_status === 'waiting' ? 'Leaderboard' : 'Live Leaderboard';
-                                title.className = 'display-hero g-text';
-                                title.style.removeProperty('color');
-                                title.style.removeProperty('-webkit-text-fill-color');
-                                liveIndicator.style.display = game.game_status === 'active' ? '' : 'none';
-                                subtitle.innerText = `Month ${game.current_month} • Status: ${game.game_status.toUpperCase()}`;
-                            }
-                        }
-                    } catch (e) {}
-
-                    const res = await fetch(`${API_BASE_URL}/leaderboard`);
+                    const options = {signal: AbortSignal.timeout(30000)};
+                    const res = await fetch(`${API_BASE_URL}/leaderboard?live=1`, options);
                     if (!res.ok) throw new Error('Leaderboard unavailable');
-                    const data = await res.json();
+                    const result = await res.json();
+                    // Older servers return only the standings during a rolling deploy.
+                    const data = Array.isArray(result) ? result : result.standings;
+                    const game = result.game || await (await fetch(`${API_BASE_URL}/game-status`, options)).json();
+                    if (game.game_status === 'ended') {
+                        title.innerText = 'Final Results';
+                        title.className = 'display-hero';
+                        title.style.color = 'var(--accent-amber)';
+                        title.style['-webkit-text-fill-color'] = 'unset';
+                        subtitle.innerText = `Final standings at Month ${game.current_month} · Top 50 by Financial Health Score`;
+                        liveIndicator.style.display = 'none';
+                    } else {
+                        title.innerText = game.game_status === 'waiting' ? 'Leaderboard' : 'Live Leaderboard';
+                        title.className = 'display-hero g-text';
+                        title.style.removeProperty('color');
+                        title.style.removeProperty('-webkit-text-fill-color');
+                        liveIndicator.style.display = game.game_status === 'active' ? '' : 'none';
+                        subtitle.innerText = `Month ${game.current_month} • Status: ${game.game_status.toUpperCase()}`;
+                    }
                     if (!Array.isArray(data)) throw new Error('Invalid leaderboard response');
                     document.querySelector('.rest-head').style.display = data.length > 3 ? '' : 'none';
 

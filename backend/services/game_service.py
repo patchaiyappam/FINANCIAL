@@ -18,6 +18,16 @@ def get_player(user_id: str) -> dict | None:
     return res.data[0] if res.data else None
 
 
+def get_dashboard_rows(user_id: str) -> dict:
+    """One PostgREST statement joining children via the signed-in user's id."""
+    rows = (supabase.table('users')
+            .select('player_state(*),player_loans(*),player_relative_score(*),'
+                    'player_month_log(*),player_spouse_reveals(*),'
+                    'player_month_actions(month,action_key),player_month_allocations(*)')
+            .eq('id', user_id).eq('player_loans.status', 'active').execute().data)
+    return rows[0] if rows else {}
+
+
 def get_all_players() -> list:
     """Fetch all player states."""
     res = supabase.table('player_state').select('*').execute()
