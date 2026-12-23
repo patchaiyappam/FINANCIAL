@@ -13,14 +13,14 @@ from services.live_reads import init_screens, screens
 from models.constants import (
     INITIAL_BUDGET, SELL_PENALTY_RATE, BIKE_DOWN_PAYMENT,
     LIFESTYLE_COSTS, ARCHETYPES, WEDDING_COST, SPOUSE_BASE_EXPENSE, MARRIAGE_MONTH,
-    MONTHLY_INCOME, LOAN_INTEREST_RATE, LOAN_TERM_OPTIONS, LOAN_MIN_AMOUNT,
-    MAX_TOTAL_DEBT_MULTIPLE, MAX_EMI_TO_INCOME, INSURANCE_PLANS,
+    LOAN_INTEREST_RATE, LOAN_TERM_OPTIONS, LOAN_MIN_AMOUNT,
+    MAX_EMI_TO_INCOME, INSURANCE_PLANS,
     NEGOTIATION_MAX_ROUNDS, SATISFACTION_START, FESTIVAL_EVENT
 )
 from services import solo_service
 from services import game_service as hosted
 from services import negotiation_service as negsvc
-from services import festival_service
+from services import festival_service, family_budget
 from services import ai_service
 from models.negotiation_intents import IntentError, validate
 from engine.monthly_processor import _amortized_emi, household_expenses
@@ -363,20 +363,7 @@ def get_dashboard():
 
     # ── Loan detail (the dashboard previously showed only a balance number) ──
     actions = {a['action_key'] for a in rows['player_month_actions'] if a['month'] == month}
-    debt_cap = MONTHLY_INCOME * MAX_TOTAL_DEBT_MULTIPLE
-    existing_emi = sum(float(l.get('emi') or 0) for l in loans_detail)
-    loan_info = {
-        "active": loans_detail,
-        "outstanding": round(outstanding, 2),
-        "debt_cap": debt_cap,
-        "borrowing_headroom": round(max(0, debt_cap - outstanding), 2),
-        "monthly_emi": round(existing_emi, 2),
-        "emi_cap": MONTHLY_INCOME * MAX_EMI_TO_INCOME,
-        "interest_rate": LOAN_INTEREST_RATE,
-        "term_options": LOAN_TERM_OPTIONS,
-        "min_amount": LOAN_MIN_AMOUNT,
-        "can_borrow_this_month": f"loan:{month}" not in actions
-    }
+    loan_info = family_budget.loan_limits(loans_detail, f"loan:{month}" in actions)
 
     # ── Allocation status: what the player must still do this round ──
     allocation = {
@@ -660,10 +647,8 @@ def take_loan():
     if amount < LOAN_MIN_AMOUNT:
         return jsonify({"error": f"Minimum loan is ₹{LOAN_MIN_AMOUNT:,}."}), 400
 
-    # ── Debt ceiling ──
-    active_loans = get_active_loans(user_id)
-    outstanding = sum(float(l['current_amount']) for l in active_loans)
-    debt_cap = MONTHLY_INCOME * MAX_TOTAL_DEBT_MULTIPLE
+    limits = family_budget.loan_limits(get_active_loans(user_id), False)
+    outstanding, debt_cap = limits["outstanding"], limits["debt_cap"]
     if outstanding + amount > debt_cap:
         headroom = max(0, debt_cap - outstanding)
         return jsonify({
@@ -673,8 +658,7 @@ def take_loan():
 
     # ── EMI affordability: total EMIs may not exceed MAX_EMI_TO_INCOME of income ──
     new_emi = _amortized_emi(amount, LOAN_INTEREST_RATE, term)
-    existing_emi = sum(float(l.get('emi') or 0) for l in active_loans)
-    emi_cap = MONTHLY_INCOME * MAX_EMI_TO_INCOME
+    existing_emi, emi_cap = limits["monthly_emi"], limits["emi_cap"]
     if existing_emi + new_emi > emi_cap:
         return jsonify({
             "error": f"EMI ₹{new_emi:,.0f} would push your total monthly repayment to "
@@ -796,6 +780,13 @@ def _negotiation_context(user_id, player, game):
     }, None
 
 
+def _family_loan_limits(user_id, month):
+    key = f"loan:{month}"
+    used = (g.solo.has_action(month, key) if g.get("solo")
+            else hosted.action_done(user_id, month, key))
+    return family_budget.loan_limits(get_active_loans(user_id), used)
+
+
 @player_bp.route('/negotiate', methods=['POST'])
 def negotiate_interpret():
     """STEP 1 — interpret only. No money moves here."""
@@ -812,9 +803,23 @@ def negotiate_interpret():
     if err:
         return jsonify({"error": err}), 400
 
-    text = (request.json or {}).get('message', '')
+    body = request.get_json(silent=True)
+    text = body.get("message") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text) > 500:
+        return jsonify(error="Enter a message of up to 500 characters.", needs_rephrase=True), 400
     try:
         extracted = ai_service.extract_intent(text, ctx['proposal'], offline=bool(g.get('solo')))
+        if extracted["intent"] == "ASK_QUESTION":
+            topic = extracted["params"]["topic"]
+            target = body.get("budget")
+            if type(target) is not int or not 0 < target <= ctx["proposal"]["ask"]:
+                target = ctx["proposal"]["ask"]
+            limits = None
+            if topic in ("loan", "compare"):
+                limits = _family_loan_limits(user_id, ctx["month"])
+            advice = family_budget.discuss(topic, text, player, ctx, target, limits)
+            return jsonify(**extracted, discussion=advice, round=ctx["round"],
+                           max_rounds=NEGOTIATION_MAX_ROUNDS, confirmation=advice["spouse_line"])
         arg_features = ai_service.extract_argument_features(text, ctx['proposal'], offline=bool(g.get('solo')))
     except IntentError as e:
         # Rejected, never guessed. Hand it back for rephrasing.
@@ -837,13 +842,27 @@ def negotiate_interpret():
         print(f"DEBUG: negotiation audit insert failed: {e}")
         return jsonify({'error': 'Could not save the interpretation. Please send your message again.'}), 503
 
+    confirmation = _confirmation_text(extracted, ctx["proposal"])
+    extra = {}
+    ask = ctx["proposal"]["ask"]
+    intent = extracted["intent"]
+    if intent in ("COUNTER_OFFER", "ACCEPT_PROPOSAL", "PROPOSE_ALTERNATIVE"):
+        target = extracted["params"].get("amount", ask * 0.75 if intent == "PROPOSE_ALTERNATIVE" else ask)
+        if target > float(player["cash"]):
+            extra["discussion"] = family_budget.discuss(
+                "shortfall", text, player, ctx, target, _family_loan_limits(user_id, ctx["month"]))
+        elif target < ask and ctx["round"] == NEGOTIATION_MAX_ROUNDS:
+            confirmation += (" If we can't agree, the full " + family_budget.rupees(ask) +
+                             " will be spent." if float(player["cash"]) >= ask else
+                             " If we can't agree, we'll postpone without spending.")
     return jsonify({
+        **extra,
         "pending_id": pending_id,
         "intent": extracted['intent'],
         "params": extracted['params'],
         "ai_source": extracted['ai_source'],
         "argument_features": arg_features,
-        "confirmation": _confirmation_text(extracted, ctx['proposal']),
+        "confirmation": confirmation,
         "round": ctx['round'],
         "max_rounds": NEGOTIATION_MAX_ROUNDS,
     })
@@ -852,17 +871,17 @@ def negotiate_interpret():
 def _confirmation_text(extracted, proposal):
     i, p = extracted['intent'], extracted['params']
     if i == 'COUNTER_OFFER':
-        return f"Offer her Rs{p['amount']:,} towards {proposal['title']}?"
+        return f"Offer {family_budget.rupees(p['amount'])} for the family function?"
     if i == 'ACCEPT_PROPOSAL':
-        return f"Agree to the full Rs{proposal['ask']:,}?"
+        return f"Spend the full {family_budget.rupees(proposal['ask'])} on the function now?"
     if i == 'REQUEST_DELAY':
-        return f"Ask her to postpone this by {p['months']} month(s)?"
+        return "Postpone the function? No cash will be spent and happiness will drop."
     if i == 'PROPOSE_ALTERNATIVE':
         return f"Suggest '{p['alternative_id'].replace('_', ' ')}' instead?"
     if i == 'ASK_QUESTION':
         return f"Ask her about '{p['topic']}'? (costs nothing)"
     if i == 'REFUSE':
-        return "Refuse outright? She will not take it well."
+        return "Decline the function? No cash will be spent and happiness will drop."
     return "Proceed?"
 
 
@@ -998,6 +1017,15 @@ def negotiate_commit():
     voice = ai_service.narrate(result['outcome'], result['reason'], ctx['proposal'],
                                spouse_name, new_sat, dialogue, offline=bool(g.get('solo')))
 
+    if result["outcome"] == "continue" and not dialogue and voice["ai_source"] == "template":
+        offered = params.get("amount", ctx["proposal"]["ask"] * 0.75)
+        figure = family_budget.rupees(offered)
+        if ctx["round"] == 1:
+            voice["line"] = (f"Let's talk through {figure}. " + family_budget.compromise(ctx) +
+                             " What amount should we settle on?")
+        else:
+            voice["line"] = (f"I'm worried {figure} won't cover both families. "
+                             "Can you come up a little, or should we postpone?")
     return jsonify({
         "outcome": result['outcome'],
         "resolved": result['resolved'],

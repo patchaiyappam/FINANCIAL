@@ -13,7 +13,7 @@ app.register_blueprint(admin_bp)
 @app.route('/health', methods=['GET'])
 def health():
     return jsonify({"status": "ok", "message": "Money Master Engine — Online",
-                    "threaded": request.is_multithread, "dashboard_refresh": 2})
+                    "threaded": request.is_multithread, "dashboard_refresh": 2, "family_budget": 2})
 
 @app.route('/', methods=['GET'])
 def index():

@@ -172,6 +172,8 @@ def run(db, action, handler):
     response = make_response(handler())
     if not write or response.status_code >= 300:
         return response
+    if action == 'negotiate' and response.get_json().get('intent') == 'ASK_QUESTION':
+        return jsonify(**response.get_json(), revision=solo.version)
     saved = db.rpc('save_solo_game', dict(p_hash=digest, p_revision=solo.version,
                                           p_snapshot=solo.data)).execute().data
     if saved != 'saved':

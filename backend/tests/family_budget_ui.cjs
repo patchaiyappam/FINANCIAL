@@ -1,0 +1,75 @@
+const assert = require('node:assert/strict')
+
+// Shared by the disposable local fixture and the opt-in live guest smoke test.
+async function loanInSix(page) {
+    await page.click('[data-tab=protect]')
+    await page.fill('#loanAmount','50000')
+    await page.click('#loanSubmit')
+    await page.locator('#loanQuote').filter({hasText:'already taken'}).waitFor()
+    await page.click('[data-tab=home]')
+}
+
+async function discussion(page) {
+    await page.getByText('Discuss the budget',{exact:true}).click()
+    assert(!/already taken/.test(await page.innerText('#loanQuote')))
+    assert(await page.isVisible('#loanForm'))
+    const money = async id => Number((await page.innerText(id)).replace(/[^\d.]/g,''))
+    const ask = await money('#negoAsk')
+    const send = async message => {
+        const res = page.waitForResponse(r=>r.url().endsWith('/negotiate') && r.request().method()==='POST')
+        await page.fill('#negoInput',message)
+        await page.click('#negoSend')
+        const response = await res
+        assert.equal(response.status(),200,message)
+        await page.locator('#negoSend:enabled').waitFor({state:'attached'})
+        return response.json()
+    }
+    const shortage = await send('i can manage 15,000')
+    if (!shortage.discussion) await page.click('#negoConfirmNo')
+    const borrow = await send('we borrow the loan')
+    assert(borrow.discussion && !borrow.pending_id)
+    const cash = borrow.discussion.cash
+    if (cash < 15000) {
+        assert.equal(borrow.discussion.target,15000)
+        assert.equal(borrow.discussion.loan.amount,Math.max(10000,Math.ceil(15000-cash)))
+    }
+    console.log('Month 7 cash',cash,'ask',ask,'loan discussion',borrow.discussion.spouse_line)
+    const yes = await send('yes')
+    if (!yes.discussion) await page.click('#negoConfirmNo')
+    const sell = await send('i sell our stock')
+    assert.match(sell.discussion.spouse_line,/10% penalty.*next month/)
+    console.log('Stock discussion',sell.discussion.spouse_line)
+    assert.equal(sell.discussion.cash,cash)
+    assert.equal(sell.round,1)
+    const sale = page.waitForResponse(r=>r.url().endsWith('/sell') && r.request().method()==='POST')
+    await page.getByRole('button',{name:/Review stock sale/}).click()
+    const credit = await (await sale).json()
+    assert.equal(credit.credited_next_month,900)
+    await page.locator('#negoChat').filter({hasText:'That sale brings in'}).waitFor()
+    await page.waitForFunction(()=>!document.querySelector('#negoChat button'))
+    const attempt = await send('i can do 20000')
+    if (!attempt.discussion) await page.click('#negoConfirmNo')
+    const quote = await send('can we borrow 40000 for 6 months?')
+    assert.equal(quote.discussion.cash,cash)
+    assert.equal(quote.discussion.loan.amount,40000)
+    await page.getByRole('button',{name:/Review loan/}).click()
+    assert.equal(await page.inputValue('#loanAmount'),'40000')
+    await page.locator('#loanQuote').filter({hasText:/total repayment/}).waitFor()
+    await page.click('#loanSubmit')
+    await page.locator('#negoChat').filter({hasText:"We've borrowed"}).waitFor()
+    const blocked = await send('take a loan')
+    assert.match(blocked.discussion.spouse_line,/already borrowed/)
+    assert.equal(blocked.discussion.cash,Math.round((cash+40000)*100)/100)
+    assert.equal(await page.innerText('#negoRound'),'1 / 3')
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1))
+    await send('I can do ' + (ask-500))
+    await page.click('#negoConfirmYes')
+    await page.locator('#negoRound').filter({hasText:'2 / 3'}).waitFor()
+    await page.locator('#negoInput').waitFor()
+    await page.locator('#negoConfirmYes:enabled').waitFor({state:'attached'})
+    await send('yes')
+    await page.click('#negoConfirmYes')
+    await page.locator('#negotiationSection').waitFor({state:'hidden'})
+    console.log('PASS sale deferred, new loan, no second loan, round 1 → 2 and settlement')
+}
+module.exports={loanInSix,discussion}

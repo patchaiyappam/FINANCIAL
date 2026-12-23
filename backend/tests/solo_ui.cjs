@@ -1,4 +1,5 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const {loanInSix,discussion}=require('./family_budget_ui.cjs')
 const assert=require('node:assert/strict')
 const origin='http://127.0.0.1:'+Number(process.argv[2])
 async function test(){
@@ -9,7 +10,7 @@ async function test(){
         p.setDefaultTimeout(22000)
         p.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
         p.on('console',msg=>{if(msg.type()==='error')console.error(msg.text())})
-        p.on('dialog',d=>d.accept())
+        p.on('dialog',d=>d.type()==='prompt' ? d.accept('1000') : d.accept())
         await p.route('**/*',route=>{
             const url=new URL(route.request().url())
             if(url.origin===origin && !url.pathname.endsWith('mascot3d.js'))return route.continue()
@@ -84,25 +85,27 @@ async function test(){
                 await guest.click('#actionBannerBtn')
                 await inspect('offers')
                 if(process.env.MM_MARRY) {
-                    await guest.getByRole('button',{name:/Marry The Teacher/i}).click()
-                    await guest.locator('#relationshipVal').filter({hasText:/teacher/i}).waitFor()
+                    await loanInSix(guest)
+                    await guest.click('#actionBannerBtn')
+                    await guest.getByRole('button',{name:/Marry The Earner/i}).click()
+                    await guest.locator('#relationshipVal').filter({hasText:/earner/i}).waitFor()
                 } else {
                     await guest.click('#staySingleBtn')
                     await guest.locator('#relationshipVal').filter({hasText:/single/i}).waitFor()
                 }
             }
             if(m===7 && process.env.MM_MARRY){
-                await guest.getByText('Discuss the budget',{exact:true}).click()
-                await guest.fill('#negoInput','no')
-                await guest.click('#negoSend')
-                await guest.click('#negoConfirmYes')
-                await guest.locator('#negotiationSection').waitFor({state:'hidden'})
+                await discussion(guest)
             }
             if(await guest.isVisible('#actionBannerBtn')){
                 await guest.click('#actionBannerBtn')
                 await guest.locator('#allocSection').waitFor()
                 await guest.waitForFunction(()=>document.querySelector('#cashVal').textContent ===
                     document.querySelector('#allocAvailable').textContent)
+                if(m===6 && process.env.MM_MARRY) {
+                    const available = Number((await guest.innerText('#allocAvailable')).replace(/[^\d.]/g,''))
+                    await guest.fill('#allocStocks',String(Math.floor(available)))
+                }
                 if(m===2){
                     await guest.click('[data-plan=reserve]')
                     assert(Number(await guest.inputValue('#allocEf'))>0)

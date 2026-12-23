@@ -28,7 +28,8 @@ INTENTS = {
     REFUSE: {},
 }
 
-QUESTION_TOPICS = {"cost", "why", "alternatives", "timing", "affordability"}
+QUESTION_TOPICS = {"cost", "why", "alternatives", "timing", "affordability",
+                   "loan", "stocks", "compare"}
 ALTERNATIVES = {"cheaper_venue", "smaller_scale", "split_over_months", "family_help"}
 
 DELAY_MIN_MONTHS = 1
@@ -84,6 +85,22 @@ _ACCEPT = re.compile(r'\b(ok(ay)?|agree|accept|fine|yes|deal|go ahead|approved?|
 _REFUSE = re.compile(r"\b(no|refuse|reject|can'?t afford|cannot afford|not possible|decline|drop it)\b", re.I)
 _DELAY = re.compile(r'\b(later|next month|postpone|delay|wait|defer)\b', re.I)
 _QUESTION = re.compile(r'\b(why|how much|what for|explain|can we afford)\b', re.I)
+_BORROW = re.compile(r'\b(loans?|borrow(?:ing|ed)?|debt|emi[s]?|credit|finance it)\b', re.I)
+_STOCKS = re.compile(r'\b(stocks?|shares?|equities|equity|portfolio|sell(?:ing)?|liquidate|cash out)\b', re.I)
+
+
+def discussion_topic(text):
+    """Financing language always takes priority over numbers and yes/no."""
+    loan, stocks = _BORROW.search(text), _STOCKS.search(text)
+    if loan or stocks:
+        return "compare" if loan and stocks else ("loan" if loan else "stocks")
+    if re.search(r"\b(can we afford|how much (cash|do we have)|shortfall|short of cash|how can we pay|what can we afford)\b", text, re.I):
+        return "affordability"
+    if re.search(r"\b(cheaper|cut costs|other options|smaller|save money|compromise|alternatives?)\b", text, re.I) and not _MONEY.search(text):
+        return "alternatives"
+    if _QUESTION.search(text):
+        return "why"
+    return None
 
 
 def _money_to_int(num: str, suffix: str | None) -> int:
@@ -106,7 +123,12 @@ def parse_offline(text: str) -> tuple[str, dict]:
     if not text or not text.strip():
         raise IntentError("Say something to her first.")
     t = text.strip()
+    topic = discussion_topic(t)
+    if topic:
+        return ASK_QUESTION, {"topic": topic}
 
+    if re.search(r"[-−]\s*\d|\d\.\d", t) or len(_MONEY.findall(t)) > 1:
+        raise IntentError("What single amount in whole rupees should we budget?")
     money = _MONEY.search(t)
     has_accept = bool(_ACCEPT.search(t))
     has_refuse = bool(_REFUSE.search(t))
@@ -120,6 +142,8 @@ def parse_offline(text: str) -> tuple[str, dict]:
         amount = _money_to_int(money.group(1), money.group(2))
         if has_delay and amount <= DELAY_MAX_MONTHS:
             return REQUEST_DELAY, {"months": amount}
+        if not 0 < amount <= 10**9:
+            raise IntentError("Suggest a positive budget, or say no to decline.")
         return COUNTER_OFFER, {"amount": amount}
 
     if has_delay:
@@ -128,10 +152,7 @@ def parse_offline(text: str) -> tuple[str, dict]:
         return REFUSE, {}
     if has_accept:
         return ACCEPT_PROPOSAL, {}
-    if _QUESTION.search(t):
-        return ASK_QUESTION, {"topic": "why"}
-
     raise IntentError(
-        "I could not tell what you meant. Try naming an amount "
-        "(for example “I can do ₹15,000”), or say yes, no, or later."
+        "Do you mean we should change the budget or find a way to pay? "
+        "Suggest an amount, ask about a loan or stocks, or say yes, no or later."
     )

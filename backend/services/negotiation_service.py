@@ -204,6 +204,9 @@ def _counter(offer, ask, required, round_no, proposal, player_cash, out, prefix=
         if offer >= required:
             return out(True, "accepted_counter", offer, SATISFACTION_DELTA["accepted_counter"],
                        _effects(proposal, offer), f"{prefix}She accepts, on the last word.")
+        if player_cash < ask:
+            return out(True, "delayed", 0, SATISFACTION_DELTA["delayed"], {},
+                       "We couldn't agree on an affordable plan. The function is postponed. No cash spent.")
         return out(True, "auto_resolved", ask, SATISFACTION_DELTA["auto_resolved"],
                    _effects(proposal, ask),
                    f"{prefix}You could not agree, so she went ahead at Rs{ask:,.0f}.")

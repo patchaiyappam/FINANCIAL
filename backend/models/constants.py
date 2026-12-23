@@ -224,14 +224,12 @@ FESTIVAL_EVENT = {
     "id": "family_function_m7",
     "month": MARRIAGE_MONTH + 1,   # Function follows the family marriage decision.
     "title": "The family function: agree on a budget",
-    "description": ("Next month has arrived and your spouse has planned a big family function. Both families will attend, "
-                    "and she wants the household to host it properly — outfits, food, "
-                    "gifts and the function itself."),
+    "description": ("Both families are coming over. I’d love to share a meal and give everyone "
+                    "a small gift. What can we comfortably spend?"),
     "kind": "festival",            # no financial return, like 'lifestyle' — that is the lesson
     "base_k": 1.50,                 # Stage-3A approved Model C calibration: 0.50x Monthly Surplus anchor
     "importance": 1.08,            # Stage-2 calibration: per-event social weight
-    "ev_note": "Pure consumption — nothing comes back financially. What matters is "
-               "what you protect while honouring it.",
+    "ev_note": "The agreed budget comes out of this month’s cash.",
 }
 
 # Posture: how the spouse's economic spend-lean (expense_mod) scales her ask.

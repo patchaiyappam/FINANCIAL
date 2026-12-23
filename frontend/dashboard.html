@@ -430,7 +430,7 @@
                 <div class="section-icon icon-rose" style="background: rgba(244,63,94,0.1); color: var(--accent-rose);"><i class="fa-solid fa-comments"></i></div>
                 <div style="flex:1;">
                     <div class="section-title">💬 A conversation at home</div>
-                    <div class="section-subtitle" id="negoSubtitle">She wants to talk about something.</div>
+                    <div class="section-subtitle" id="negoSubtitle">Plan together before you commit any cash.</div>
                 </div>
             </div>
 
@@ -445,7 +445,7 @@
                     </div>
                 </div>
                 <div style="text-align:right;">
-                    <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted);">Round</div>
+                    <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted);">Offer round</div>
                     <div id="negoRound" style="font-size:1.1rem; font-weight:700;">1 / 3</div>
                 </div>
             </div>
@@ -459,7 +459,8 @@
                 <div id="negoEv" style="margin-top:0.5rem; font-size:0.78rem; color:var(--text-muted); font-style:italic;"></div>
             </div>
 
-            <div id="negoChat" style="max-height:230px; overflow-y:auto; margin-bottom:0.9rem;"></div>
+            <div id="negoBalance" style="font-size:.88rem;font-weight:600;margin-bottom:.7rem"></div>
+            <div id="negoChat" role="log" aria-label="Family conversation" aria-live="polite" style="max-height:230px; overflow-y:auto; margin-bottom:0.9rem;"></div>
 
             <div id="negoConfirm" style="display:none; padding:0.85rem 1rem; border-radius:var(--radius-md); background:rgba(245,158,11,0.12); margin-bottom:0.8rem;">
                 <div style="font-size:0.88rem; font-weight:600; margin-bottom:0.6rem;" id="negoConfirmText"></div>
@@ -469,13 +470,18 @@
                 </div>
             </div>
 
+            <div id="negoIdeas" style="display:flex;gap:.45rem;flex-wrap:wrap;margin-bottom:.7rem">
+                <button class="btn-ghost" data-question="Could we borrow the difference?">Ask about a loan</button>
+                <button class="btn-ghost" data-question="What if we sell our stocks?">Discuss selling stocks</button>
+                <button class="btn-ghost" data-question="Could we do something smaller?">Find a compromise</button>
+            </div>
             <div id="negoInputRow" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
-                <input type="text" id="negoInput" class="input-glass" style="flex:1; min-width:220px;"
-                       placeholder="Talk to her — e.g. “I can manage ₹15,000 this month”">
+                <input type="text" id="negoInput" maxlength="500" aria-label="Message your spouse" class="input-glass" style="flex:1 1 215px; min-width:0;"
+                       placeholder="Suggest a budget or ask a question">
                 <button class="btn-primary" id="negoSend" style="min-width:110px;">Say it</button>
             </div>
             <div id="negoHint" style="font-size:0.75rem; color:var(--text-muted); margin-top:0.5rem;">
-                Type naturally. Name a number, or say yes, no, or later.
+                Only confirmed, affordable offers use a round.
             </div>
         </div>
 
@@ -495,12 +501,13 @@
             </div>
             <div>
 
+            <button id="backToBudget" class="btn-ghost" hidden>Back to family discussion</button>
             <div id="loanList" style="margin-bottom:1rem;"></div>
 
             <div id="loanForm" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px,1fr)); gap:0.85rem; align-items:end;">
                 <label style="display:block;">
                     <span style="font-size:0.8rem; color:var(--text-muted);">Amount (₹)</span>
-                    <input type="number" min="0" step="5000" value="50000" id="loanAmount" class="input-glass" style="width:100%; margin-top:0.4rem;">
+                    <input type="number" min="0" step="1" value="50000" id="loanAmount" class="input-glass" style="width:100%; margin-top:0.4rem;">
                 </label>
                 <label style="display:block;">
                     <span style="font-size:0.8rem; color:var(--text-muted);">Term</span>
@@ -512,7 +519,7 @@
                 </label>
                 <button class="btn-primary" id="loanSubmit" style="height:42px;">Take Loan</button>
             </div>
-            <div id="loanQuote" style="font-size:0.85rem; color: var(--text-muted); margin-top:0.85rem;"></div>
+            <div id="loanQuote" aria-live="polite" style="font-size:0.85rem; color: var(--text-muted); margin-top:0.85rem;"></div>
             </div>
         </div>
 

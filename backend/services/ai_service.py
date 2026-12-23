@@ -19,7 +19,7 @@ import urllib.request
 import urllib.error
 
 from models.negotiation_intents import (
-    parse_offline, validate, IntentError, INTENTS,
+    parse_offline, validate, IntentError, INTENTS, discussion_topic,
     QUESTION_TOPICS, ALTERNATIVES,
 )
 
@@ -47,6 +47,9 @@ def extract_intent(text: str, proposal: dict, *, offline=False) -> dict:
     result that fails validation is rejected outright rather than guessed at,
     because a wrong guess would spend the player's money (ADR-003).
     """
+    topic = discussion_topic(text)
+    if topic:
+        return {"intent": "ASK_QUESTION", "params": {"topic": topic}, "ai_source": "template"}
     if not offline and llm_available():
         try:
             raw = _anthropic_json(

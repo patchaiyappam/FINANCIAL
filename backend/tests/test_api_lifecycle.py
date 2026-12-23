@@ -427,6 +427,37 @@ class ApiLifecycleTests(unittest.TestCase):
         self.assertEqual(float(self.state()['stocks']), 1000)
         self.assertEqual(self.db.table('player_sales').select().execute().data, [])
 
+    def test_family_funding_discussion(self):
+        self.allocate_first()
+        self.db.table('game_control').update({'current_month': 7, 'negotiation_enabled': True}).eq('id', 1).execute()
+        self.db.table('player_state').update({'month': 7, 'status': 'active', 'spouse_archetype': 'saver',
+                                              'cash': 4639.95, 'stocks': 21000}).eq('user_id', UID).execute()
+        before = self.state()
+        def talk(message):
+            return self.post('/negotiate', {'message':message, 'budget':15000})['discussion']
+        self.assertIn('₹10,360.05', talk('i can manage 15,000')['spouse_line'])
+        self.assertEqual(talk('we borrow the loan')['loan']['amount'], 10361)
+        self.assertEqual(talk('yes borrow 20k for 3 months')['loan'], {'amount':20000,'term':3})
+        self.assertIn('next month',talk('i sell our stock')['spouse_line'])
+        self.assertIn('₹9,000',talk('sell 10k of shares')['spouse_line'])
+        self.assertIn('loan',talk('borrow or sell our stocks'))
+        self.assertIn('sale',talk('borrow or sell our stocks'))
+        self.assertNotIn('loan',talk('borrow 2 lakh for 3 months'))
+        self.assertNotIn('loan',talk('borrow 4 lakh'))
+        self.assertEqual(before,self.state())
+        self.assertEqual(self.client.get('/dashboard').get_json()['negotiation']['round'],1)
+        self.post('/loan',{'amount':10361,'term_months':6})
+        self.assertNotIn('loan',talk('can we borrow more?'))
+        self.assertEqual(float(self.state()['cash']), 15000.95)
+        for index in range(3):
+            answer = self.post('/negotiate', {'message':'i can do 100'})
+            if index==2:
+                self.assertIn('postpone',answer['confirmation'])
+            result = self.post('/negotiate/commit',answer)
+        self.assertEqual(result['outcome'],'delayed')
+        self.assertEqual(float(self.state()['cash']),15000.95)
+        self.assertFalse(self.client.get('/dashboard').get_json()['negotiation']['active'])
+
     def test_invalid_offers_do_not_exhaust_function_rounds(self):
         self.allocate_first()
         self.db.table('game_control').update({'current_month': 7, 'negotiation_enabled': True}).eq('id', 1).execute()

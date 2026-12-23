@@ -32,7 +32,7 @@ const journey = (() => {
         }
         if (negotiation?.active) return {key:'family', title:'Agree on a family budget',
             text:'Your spouse proposes ' + formatINR(negotiation.proposal.ask) +
-                '. Accept, counter or decline before you invest.',
+                '. Discuss funding, make an offer, decline or postpone.',
             button:'Discuss the budget', go:() => jump('protect','negotiationSection')};
         if (month === 7 && p.spouse_archetype && p.spouse_archetype !== 'single' &&
             game.negotiation_enabled === false) {

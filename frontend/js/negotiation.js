@@ -8,10 +8,49 @@
 let _negoPending = null;
 let _negoState = null;
 
-function renderNegotiation(n) {
+let budgetTarget = null;
+const negoEl = id => document.getElementById(id);
+
+function showComposer(open) {
+    negoEl('negoInputRow').style.display = open ? 'flex' : 'none';
+    negoEl('negoIdeas').style.display = open ? 'flex' : 'none';
+    negoEl('negoConfirm').style.display = open ? 'none' : 'block';
+}
+
+function returnToBudget() {
+    negoEl('negoInput').focus({preventScroll:true});
+    negoEl('negoChat').scrollIntoView({block:'center'});
+}
+
+function familyLoanTaken(amount, emi) {
+    if (!_negoState) return;
+    addBubble(`We've borrowed ${formatINR(amount)}. That's another ${formatBalance(emi)} a month. We have ${formatBalance(latestPlayerSnapshot.cash)} now. What budget do you want to go with?`, 'her');
+    returnToBudget();
+}
+
+function renderNegotiation(n, player) {
     const sec = document.getElementById('negotiationSection');
     if (!sec) return;
-    if (!n || !n.active) { sec.style.display = 'none'; return; }
+    negoEl('backToBudget').hidden = !n?.active;
+    if (!n?.active) {
+        _negoState = _negoPending = budgetTarget = null;
+        sec.style.display = 'none';
+        return;
+    }
+    if (!_negoState) {
+        negoEl('negoChat').removeAttribute('data-seeded');
+        negoEl('negoInput').value = '';
+    }
+    if (!_negoState || _negoState.round !== n.round) {
+        _negoPending = null;
+        showComposer(true);
+    }
+    const gap = n.proposal.ask - player.cash;
+    negoEl('negoBalance').textContent = 'Cash ' + formatBalance(player.cash) +
+        (gap > 0 ? ' · Short by ' + formatBalance(gap) : ' · Left after full budget ' + formatBalance(-gap));
+    document.querySelectorAll('#negoChat button').forEach(b => {
+        if (b.dataset.cash !== String(player.cash) || b.dataset.stocks !== String(player.stocks)) b.remove();
+    });
 
     _negoState = n;
     sec.style.display = 'block';
@@ -32,11 +71,8 @@ function renderNegotiation(n) {
                         : sat >= 35 ? 'var(--gradient-warning)'
                         : 'var(--gradient-danger)';
 
-    if (n.round === 1) {
-        document.getElementById('negoHint').innerText =
-            'Suggest a budget or say yes or no. Review the reply and confirm your decision to finish this round.';
-    }
-
+    negoEl('negoHint').textContent =
+        'Only confirmed, affordable offers use a round. Questions are free. Say yes, no or later to settle.';
     const chat = document.getElementById('negoChat');
     if (chat && !chat.dataset.seeded) {
         chat.innerHTML = '';
@@ -56,52 +92,96 @@ function addBubble(text, who) {
     el.innerHTML = `<div style="max-width:78%; padding:0.55rem 0.85rem; border-radius:var(--radius-md);
         ${mine ? 'border-bottom-right-radius:4px; background:var(--gradient-primary); color:#fff;'
                : 'border-bottom-left-radius:4px; background:#e8f4fe; color:var(--text-primary);'}
-        font-size:0.85rem; line-height:1.5;"></div>`;
+        overflow-wrap:anywhere; font-size:0.85rem; line-height:1.5;"></div>`;
     el.firstElementChild.textContent = text;
     chat.appendChild(el);
     chat.scrollTop = chat.scrollHeight;
+    return el.firstElementChild;
 }
 
-async function negotiateSend() {
+function showDiscussion(d) {
+    budgetTarget = d.target;
+    negoEl('negoChat').querySelectorAll('button').forEach(button => button.remove());
+    const bubble = addBubble(d.spouse_line, 'her');
+    const action = (label, review) => {
+        const button = document.createElement('button');
+        button.className = 'btn-ghost';
+        button.style.cssText = 'display:block;white-space:normal;margin-top:.5rem;font-size:.82rem';
+        button.textContent = label;
+        button.dataset.cash = String(latestPlayerSnapshot.cash);
+        button.dataset.stocks = String(latestPlayerSnapshot.stocks);
+        button.onclick = async () => {
+            button.disabled = true;
+            try { await review(); } finally { button.disabled = false; }
+        };
+        bubble.append(button);
+    };
+    if (d.loan) action('Review loan · ' + formatINR(d.loan.amount), async () => {
+        negoEl('loanAmount').value = d.loan.amount;
+        negoEl('loanTerm').value = d.loan.term;
+        negoEl('loanSection').scrollIntoView({block:'center'});
+        negoEl('loanAmount').focus({preventScroll:true});
+        await refreshLoanQuote();
+    });
+    if (d.sale) action('Review stock sale · ' + formatINR(d.sale), () => sellAsset('stocks', d.sale));
+    if (d.cash >= d.target && d.target < _negoState.proposal.ask && !d.loan && !d.sale)
+        action('Draft offer · ' + formatINR(d.target), () => {
+            negoEl('negoInput').value = 'I can manage ' + d.target;
+            negoEl('negoInput').focus();
+        });
+    negoEl('negoChat').scrollTop = negoEl('negoChat').scrollHeight;
+    negoEl('negoHint').textContent = 'No money moved. Still on round ' + _negoState.round +
+        '. Suggest a budget or say yes, no or later.';
+}
+
+async function negotiateSend(question) {
     const input = document.getElementById('negoInput');
     const btn = document.getElementById('negoSend');
-    const text = (input.value || '').trim();
-    if (!text) return;
+    const text = typeof question === 'string' ? question : input.value.trim();
+    if (!text || btn.disabled || _negoPending || negoEl('negoConfirmYes').disabled) return;
+    if (typeof question !== 'string') input.value = '';
 
     btn.disabled = true;
     try {
         const res = await gameFetch('negotiate', {
             method: 'POST', headers: await getAuthHeaders(),
-            body: JSON.stringify({ message: text })
+            body: JSON.stringify({ message: text, budget: budgetTarget })
         });
         const d = await res.json();
 
+        if (d.discussion && res.ok) {
+            addBubble(text, 'you');
+            showDiscussion(d.discussion);
+            return;
+        }
         if (!res.ok) {
             // Ambiguous input is rejected, not guessed at — ask for a rewrite.
             addBubble(text, 'you');
             addBubble(d.error || 'Could not send that.', 'her');
             if (!d.needs_rephrase) showToast(d.error || 'Failed', 'error');
-            input.value = '';
-            btn.disabled = false;
+            if (!d.needs_rephrase && !input.value) input.value = text;
             return;
         }
 
+        negoEl('negoChat').querySelectorAll('button').forEach(button => button.remove());
         addBubble(text, 'you');
         _negoPending = { pending_id: d.pending_id, intent: d.intent, params: d.params, message: text };
         document.getElementById('negoConfirmText').innerText = d.confirmation;
-        document.getElementById('negoConfirm').style.display = 'block';
-        document.getElementById('negoInputRow').style.display = 'none';
-        input.value = '';
+        showComposer(false);
+        negoEl('negoHint').textContent = 'Review your decision. Rewrite to change it without using a round.';
     } catch (e) {
+        if (!input.value) input.value = text;
         showToast('Failed to connect to server', 'error');
+    } finally {
+        btn.disabled = false;
     }
-    btn.disabled = false;
 }
 
 async function negotiateCommit() {
     if (!_negoPending) return;
     const yes = document.getElementById('negoConfirmYes');
-    yes.disabled = true;
+    if (yes.disabled) return;
+    yes.disabled = negoEl('negoConfirmNo').disabled = true;
     try {
         const res = await gameFetch('negotiate/commit', {
             method: 'POST', headers: await getAuthHeaders(),
@@ -110,7 +190,14 @@ async function negotiateCommit() {
         const d = await res.json();
         if (!res.ok) { showToast(d.error || 'Failed', 'error'); document.getElementById('negoInputRow').style.display = 'flex'; }
         else {
-            addBubble(d.spouse_line, 'her');
+            if (d.intent === 'ASK_QUESTION' || d.outcome === 'invalid') {
+                addBubble(d.spouse_line, 'her');
+            } else if (d.resolved) {
+                showToast(d.spouse_line, 'info');
+            } else {
+                addBubble(d.spouse_line, 'her');
+                budgetTarget = _negoPending.params.amount || null;
+            }
             if (d.resolved) {
                 const good = ['accepted_full', 'accepted_counter'].includes(d.outcome);
                 showToast(d.reason, good ? 'success' : 'info');
@@ -123,27 +210,37 @@ async function negotiateCommit() {
             }
             document.getElementById('negoRound').innerText = `${Math.min(d.round + 1, d.max_rounds)} / ${d.max_rounds}`;
         }
-        document.getElementById('negoConfirm').style.display = 'none';
         _negoPending = null;
+        if (d.resolved) {
+            negoEl('negoConfirm').style.display = 'none';
+        } else {
+            showComposer(true);
+        }
         await loadDashboard();
     } catch (e) {
         showToast('Failed to connect to server', 'error');
     }
-    yes.disabled = false;
+    yes.disabled = negoEl('negoConfirmNo').disabled = false;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
     const send = document.getElementById('negoSend');
     if (!send) return;
-    send.addEventListener('click', negotiateSend);
+    send.addEventListener('click', () => negotiateSend());
+    negoEl('backToBudget').addEventListener('click', returnToBudget);
+    document.querySelectorAll('#negoIdeas button').forEach(button => {
+        button.addEventListener('click', () => negotiateSend(button.dataset.question));
+    });
     document.getElementById('negoInput').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') negotiateSend();
     });
     document.getElementById('negoConfirmYes').addEventListener('click', negotiateCommit);
     document.getElementById('negoConfirmNo').addEventListener('click', () => {
+        negoEl('negoInput').value = _negoPending?.message || '';
         _negoPending = null;
-        document.getElementById('negoConfirm').style.display = 'none';
-        document.getElementById('negoInputRow').style.display = 'flex';
+        showComposer(true);
+        negoEl('negoHint').textContent = 'No decision made. You can edit the message or ask about funding.';
+        negoEl('negoInput').focus();
     });
 });
 

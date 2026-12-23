@@ -300,7 +300,7 @@ async function loadDashboard(background = false) {
 
         renderInsurance(data.insurance);
 
-        if (window.renderNegotiation) renderNegotiation(data.negotiation);
+        if (window.renderNegotiation) renderNegotiation(data.negotiation, p);
         if (window.mascotUpdate) mascotUpdate(data);
 
         // ── Courtship & Marriage UI Render ──
@@ -358,15 +358,15 @@ async function loadDashboard(background = false) {
 // ══════════════════════════════════════════════
 
 // ── Sell Asset → POST /sell ──
-window.sellAsset = async function(asset) {
-    const amountStr = prompt(`How much ${asset} do you want to sell?\n(10% penalty applies, cash credited next month)`);
+window.sellAsset = async function(asset, suggested) {
+    const amountStr = prompt(`How much ${asset} do you want to sell?\n10% penalty · Cash arrives next month.`, suggested ?? '');
     if (!amountStr) return;
-
-    const amount = parseInt(amountStr);
-    if (isNaN(amount) || amount <= 0) {
-        showToast('Enter a valid positive amount', 'error');
+    const amount = Number(amountStr.trim().replaceAll(',', ''));
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > Number(latestPlayerSnapshot[asset])) {
+        showToast('Enter a whole rupee amount within your holdings.', 'error');
         return;
     }
+    if (!confirm(`Sell ${formatINR(amount)} of ${asset}? You receive ${formatBalance(amount * 0.9)} next month after the 10% penalty. This adds no cash today.`)) return;
 
     try {
         const h = await getAuthHeaders();
@@ -378,6 +378,7 @@ window.sellAsset = async function(asset) {
         const data = await res.json();
         if (res.ok) {
             showToast(data.message, 'success');
+            if (suggested) addBubble(`That sale brings in ${formatBalance(data.credited_next_month)} next month. Let's decide what to do with this month's cash.`, 'her');
         } else {
             showToast(data.error, 'error');
         }
@@ -803,6 +804,7 @@ function updateInvestmentTensionPreview() {
 }
 
 // ── LOANS ────────────────────────────────────────────────────────────────────
+let loanQuoteVersion = 0;
 function renderLoans(info) {
     const sec = document.getElementById('loanSection');
     if (!sec || !info) return;
@@ -834,27 +836,37 @@ function renderLoans(info) {
     }
 
     document.getElementById('loanSubtitle').innerText =
-        `You can borrow up to ${formatBalance(info.borrowing_headroom)} more at ` +
+        `Room under debt limit ${formatBalance(info.borrowing_headroom)} · ` +
         `${(info.interest_rate * 100).toFixed(1)}%/month. Total EMI ${formatINR(info.monthly_emi)} of ${formatINR(info.emi_cap)} allowed.`;
 
     const form = document.getElementById('loanForm');
     const quote = document.getElementById('loanQuote');
-    if (!info.can_borrow_this_month) {
+    const status = !info.can_borrow_this_month ? 'used' :
+        info.borrowing_headroom < info.min_amount ? 'limit' : 'open';
+    if (quote.dataset.status !== status) {
+        loanQuoteVersion++;
+        quote.textContent = '';
+        quote.dataset.status = status;
+    }
+    if (status === 'used') {
         form.style.display = 'none';
         quote.innerText = 'You have already taken a loan this month.';
-    } else if (info.borrowing_headroom <= 0) {
+    } else if (status === 'limit') {
         form.style.display = 'none';
-        quote.innerText = 'You have reached your debt ceiling. Repay before borrowing again.';
+        quote.innerText = 'Too little room under your debt limit for a new loan.';
     } else {
         form.style.display = 'grid';
     }
 }
 
 async function refreshLoanQuote() {
+    const version = ++loanQuoteVersion;
     const amount = parseFloat(document.getElementById('loanAmount').value) || 0;
     const term = parseInt(document.getElementById('loanTerm').value, 10);
     const quote = document.getElementById('loanQuote');
-    if (amount <= 0) { quote.innerText = ''; return; }
+    if (quote.dataset.status !== 'open') return;
+    quote.textContent = '';
+    if (amount <= 0) return;
     try {
         const res = await gameFetch('loan/quote', {
             method: 'POST',
@@ -862,12 +874,13 @@ async function refreshLoanQuote() {
             body: JSON.stringify({ amount, term_months: term })
         });
         const d = await res.json();
+        if (version !== loanQuoteVersion) return;
         if (!res.ok) { quote.innerText = d.error || ''; return; }
         quote.innerHTML = `EMI <strong>${formatINR(d.emi)}</strong>/month for ${d.term_months} months · ` +
             `total repayment <strong>${formatINR(d.total_repayment)}</strong> ` +
             `(interest ${formatINR(d.total_interest)})`;
     } catch (e) {
-        quote.innerText = '';
+        if (version === loanQuoteVersion) quote.innerText = '';
     }
 }
 
@@ -935,6 +948,7 @@ async function submitAllocation() {
 
 async function submitLoan() {
     const btn = document.getElementById('loanSubmit');
+    if (btn.disabled) return;
     const amount = parseFloat(document.getElementById('loanAmount').value) || 0;
     const term = parseInt(document.getElementById('loanTerm').value, 10);
     btn.disabled = true;
@@ -948,6 +962,7 @@ async function submitLoan() {
         if (res.ok) {
             showToast(`${d.message} EMI ${formatINR(d.emi)}/month.`, 'success');
             await loadDashboard();
+            if (window.familyLoanTaken) familyLoanTaken(amount, d.emi);
         } else {
             showToast(d.error || 'Loan request failed', 'error');
         }
