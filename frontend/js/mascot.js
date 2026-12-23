@@ -176,7 +176,6 @@
         const loans = (data.loan_info && data.loan_info.outstanding) || 0;
         const ins = (data.insurance && data.insurance.current) || 'none';
         const m = p.month || 1;
-        const rs = (v) => '₹' + Math.round(v).toLocaleString('en-IN');
 
         if (p.status === 'waiting')
             return ['wait' + m, 'sleepy', 'Your turn is locked. You can review the month in History while the organizer waits for other players.'];
@@ -204,7 +203,7 @@
 
         if (loans > 150000)
             return ['debt' + m, 'worried',
-                `Your debt is <strong>${rs(loans)}</strong>. ⚠️ Every EMI eats a future month — prepay from the Invest tab.`];
+                `Your debt is <strong>${formatINR(loans)}</strong>. ⚠️ Every EMI eats a future month — prepay from the Invest tab.`];
 
         if (ins === 'none' && m >= 3)
             return ['ins' + m, 'alert',

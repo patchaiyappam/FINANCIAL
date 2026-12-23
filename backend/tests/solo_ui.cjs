@@ -76,6 +76,7 @@ async function test(){
         await guest.click('#logoutBtn')
         await guest.getByText('Resume Month 2').click()
         await month(2)
+        let lastWorth
         for(let m=2;m<=12;m++){
             await month(m)
             if(m===6){
@@ -100,6 +101,8 @@ async function test(){
             if(await guest.isVisible('#actionBannerBtn')){
                 await guest.click('#actionBannerBtn')
                 await guest.locator('#allocSection').waitFor()
+                await guest.waitForFunction(()=>document.querySelector('#cashVal').textContent ===
+                    document.querySelector('#allocAvailable').textContent)
                 if(m===2){
                     await guest.click('[data-plan=reserve]')
                     assert(Number(await guest.inputValue('#allocEf'))>0)
@@ -126,11 +129,18 @@ async function test(){
                 assert.doesNotMatch(holdings,/NaN/)
                 await guest.click('[data-tab=home]')
             }
+            if(m===12){
+                await guest.locator('#endTurnBtn').waitFor()
+                await guest.waitForFunction(()=>!document.querySelector('#netWorthVal').classList.contains('ticking'))
+                lastWorth=await guest.innerText('#netWorthVal')
+            }
             await guest.click('#endTurnBtn')
         }
         await guest.getByText('12 months complete').waitFor()
         await guest.locator('#yearRecap .year-bars').waitFor()
         assert.equal(await guest.locator('.year-bars div').count(),12)
+        assert.equal(await guest.innerText('#soloWorth'),lastWorth)
+        assert((await guest.locator('.year-bars div').last().getAttribute('title')).endsWith(lastWorth))
         await inspect('results')
         assert.match(await guest.innerText('#soloScore'),/\/ 100/)
         await guest.click('#soloResults a')

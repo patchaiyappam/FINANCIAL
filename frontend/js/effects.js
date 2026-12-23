@@ -13,21 +13,18 @@ const REDUCED_MOTION = window.matchMedia &&
 // delta between polls instead of snapping.
 const _lastValues = {};
 
-function _formatINRnum(v) {
-    return '₹' + Math.round(v).toLocaleString('en-IN');
-}
-
 // Animate an element's number from its previous value to `to`, flashing
 // green/red and floating a +/- delta chip. Used for cash, stocks, net worth etc.
 function animateValue(elId, to) {
     const el = document.getElementById(elId);
     if (!el) return;
+    const format = elId === 'cashVal' ? formatBalance : formatINR;
     const from = _lastValues[elId];
     _lastValues[elId] = to;
 
     // First render, or reduced motion → just set it.
     if (from === undefined || REDUCED_MOTION || from === to) {
-        el.textContent = _formatINRnum(to);
+        el.textContent = format(to);
         return;
     }
 
@@ -41,11 +38,19 @@ function animateValue(elId, to) {
     const start = performance.now();
     const dur = 650;
     function frame(now) {
+        // A more recent update may have superseded this frame.
+        if (_lastValues[elId] !== to) {
+            el.classList.remove('ticking');
+            return;
+        }
         const t = Math.min(1, (now - start) / dur);
         const eased = 1 - Math.pow(1 - t, 3);
-        el.textContent = _formatINRnum(from + delta * eased);
+        el.textContent = format(from + delta * eased);
         if (t < 1) requestAnimationFrame(frame);
-        else el.textContent = _formatINRnum(to);
+        else {
+            el.textContent = format(to);
+            el.classList.remove('ticking');
+        }
     }
     requestAnimationFrame(frame);
 }
@@ -57,7 +62,7 @@ function _floatDelta(el, delta) {
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     const chip = document.createElement('span');
     chip.className = 'delta-chip ' + (delta >= 0 ? 'up' : 'down');
-    chip.textContent = (delta >= 0 ? '+' : '-') + _formatINRnum(Math.abs(delta)).slice(1);
+    chip.textContent = (delta >= 0 ? '+' : '-') + formatINR(Math.abs(delta)).slice(1);
     host.appendChild(chip);
     setTimeout(() => chip.remove(), 1500);
 }

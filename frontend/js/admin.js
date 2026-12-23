@@ -33,10 +33,6 @@ function showSystemLog(msg, type = 'success') {
     setTimeout(() => { el.style.display = 'none'; }, 6000);
 }
 
-function formatINR(val) {
-    return `₹${Math.floor(val || 0).toLocaleString('en-IN')}`;
-}
-
 // ============================================================================
 // ADMIN AUTH — every privileged call carries the admin's Supabase session token.
 // The backend checks the server-only public.admins table. No session, or a

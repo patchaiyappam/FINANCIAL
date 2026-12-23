@@ -41,7 +41,7 @@ const journey = (() => {
         }
         if (allocation?.required && !allocation.done) {
             return {key:'allocate', title:'How much will you keep in cash?',
-                text:'You have ' + formatINR(allocation.available_cash) +
+                text:'You have ' + formatBalance(allocation.available_cash) +
                     '. Invest part of it or keep it all for expenses. You can confirm once this month.',
                 button:'Plan my cash →', go:() => jump('invest','allocSection')};
         }

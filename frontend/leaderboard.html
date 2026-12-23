@@ -142,6 +142,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="./js/config.js"></script>
+    <script src="./js/money.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', async () => {
             const podium = document.getElementById('podiumContainer');
@@ -149,10 +150,6 @@
             const title = document.getElementById('leaderboardTitle');
             const subtitle = document.getElementById('leaderboardSubtitle');
             const liveIndicator = document.getElementById('liveIndicator');
-
-            function formatINR(val) {
-                return `₹${Math.floor(val).toLocaleString('en-IN')}`;
-            }
 
             function riskLabel(level) {
                 const l = level ?? 50;

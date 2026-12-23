@@ -56,11 +56,6 @@ function showToast(message, type = 'info') {
     }, 4000);
 }
 
-// ── Format Currency (Indian) ──
-function formatINR(val) {
-    return `₹${Math.floor(val).toLocaleString('en-IN')}`;
-}
-
 // ── Init ──
 document.addEventListener('DOMContentLoaded', async () => {
     const waitForSession = async () => {
@@ -252,7 +247,7 @@ async function loadDashboard(background = false) {
             fx.animateValue('emergencyVal', p.emergency_fund);
             fx.animateValue('loanVal', p.loans);
         } else {
-            document.getElementById('cashVal').innerText = formatINR(p.cash);
+            document.getElementById('cashVal').innerText = formatBalance(p.cash);
             document.getElementById('stocksVal').innerText = formatINR(p.stocks);
             document.getElementById('goldVal').innerText = formatINR(p.gold);
             document.getElementById('emergencyVal').innerText = formatINR(p.emergency_fund);
@@ -432,10 +427,7 @@ const ALLOC_IDS = ['allocStocks', 'allocGold', 'allocEf', 'allocPrepay',
     'allocFlexiCap', 'allocBalancedAdvantage', 'allocPpf', 'allocNps',
     'allocArbitrageFund', 'allocGoldEtf', 'allocBusinessVenture'];
 
-// The exact server-side value, held as a NUMBER. Never re-read from the rendered
-// string: formatINR uses Math.floor while the backend rounds, so 8117.51 displayed
-// as "8,117" and re-parsed as 8117 was 0.51 away from the server's 8118 and failed
-// the "allocate exactly" check with no way for the player to satisfy it.
+// Keep calculations on the original balance, independent of display rounding.
 let allocAvailableRaw = 0;
 let _lastSeenMonth = null;
 const LOAN_IDS = ['loanAmount', 'loanTerm'];
@@ -527,7 +519,7 @@ function renderInvestmentPortfolio(portfolio, month, summary = {}) {
 
 window.sellInvestment = async function(product, maxValue) {
     const amountText = prompt(`How much of ${INVESTMENT_LABELS[product]} do you want to sell?
-Available: ${formatINR(maxValue)}. Early-exit penalties may apply.`);
+Available: ${formatBalance(maxValue)}. Early-exit penalties may apply.`);
     if (!amountText) return;
     const amount = Number(amountText);
     if (!Number.isFinite(amount) || amount <= 0 || amount > maxValue + 0.01) {
@@ -654,7 +646,7 @@ function renderAllocation(alloc, loanInfo) {
     sec.style.display = 'block';
 
     allocAvailableRaw = Number(alloc.available_cash) || 0;
-    document.getElementById('allocAvailable').innerText = formatINR(allocAvailableRaw);
+    document.getElementById('allocAvailable').innerText = formatBalance(allocAvailableRaw);
 
     // Cap the repay field at what is actually owed.
     const outstanding = (loanInfo && loanInfo.outstanding) || 0;
@@ -666,7 +658,7 @@ function renderAllocation(alloc, loanInfo) {
     } else {
         prepayWrap.style.display = 'block';
         prepayInput.max = outstanding;
-        document.getElementById('allocPrepayMax').innerText = `(owed ${formatINR(outstanding)})`;
+        document.getElementById('allocPrepayMax').innerText = `(owed ${formatBalance(outstanding)})`;
     }
 
     recalcAllocation();
@@ -694,12 +686,12 @@ function recalcAllocation() {
     });
     const preview = document.getElementById('planPreview');
     preview.textContent = invalid || remainder < -0.001 ? '' :
-        formatINR(invested) + ' assigned · ' + formatINR(Math.max(0,remainder)) + ' stays in cash';
+        formatBalance(invested) + ' assigned · ' + formatBalance(Math.max(0,remainder)) + ' stays in cash';
     if (invalid) {
         msg.textContent = 'Use zero or a positive amount in each field.';
         btn.disabled = true;
     } else if (remainder < -0.001) {
-        msg.innerHTML = `<span style="color: var(--accent-rose);">Over by ${formatINR(Math.abs(remainder))}</span>`;
+        msg.innerHTML = `<span style="color: var(--accent-rose);">Over by ${formatBalance(Math.abs(remainder))}</span>`;
         btn.disabled = true;
     } else {
         msg.textContent = '';
@@ -842,7 +834,7 @@ function renderLoans(info) {
     }
 
     document.getElementById('loanSubtitle').innerText =
-        `You can borrow up to ${formatINR(info.borrowing_headroom)} more at ` +
+        `You can borrow up to ${formatBalance(info.borrowing_headroom)} more at ` +
         `${(info.interest_rate * 100).toFixed(1)}%/month. Total EMI ${formatINR(info.monthly_emi)} of ${formatINR(info.emi_cap)} allowed.`;
 
     const form = document.getElementById('loanForm');

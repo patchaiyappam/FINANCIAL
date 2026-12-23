@@ -12,7 +12,37 @@ const ctx = vm.createContext({
     confirm: message => { confirmation = message; return false; },
     setTimeout() {}, setInterval() {}, clearInterval() {},
 });
+const money = fs.readFileSync(new URL('js/money.js', root), 'utf8');
+vm.runInContext(money, ctx);
 vm.runInContext(dashboard, ctx);
+const display = {};
+ctx.document.getElementById = id => display[id] ??= {};
+ctx.window.matchMedia = () => ({matches:true});
+vm.runInContext(fs.readFileSync(new URL('js/effects.js', root), 'utf8'), ctx);
+ctx.location = { search: '?mode=solo' };
+ctx.URLSearchParams = URLSearchParams;
+ctx.document.querySelector = () => null;
+vm.runInContext(fs.readFileSync(new URL('js/solo.js', root), 'utf8'), ctx);
+for (const [amount, label] of [
+    [301575.49, '₹3,01,575'], [301575.50, '₹3,01,576'], [301575.99, '₹3,01,576'],
+    [100000, '₹1,00,000'], [-0.01, '₹0'], [-45.5, '₹-46']
+]) {
+    ctx.window.fx.animateValue('netWorthVal', amount);
+    assert.equal(display.netWorthVal.textContent, label);
+    ctx.window.solo.render({
+        game:{game_status:'ended', solo_mode:'open'},
+        player:{month:12, net_worth:amount, financial_health_score:55}
+    });
+    assert.equal(display.soloWorth.textContent, label);
+}
+ctx.window.fx.animateValue('cashVal', 49978.89);
+assert.equal(display.cashVal.textContent, '₹49,978.89');
+assert.equal(ctx.formatBalance(49978.89), display.cashVal.textContent);
+assert.equal(ctx.formatBalance(50000), '₹50,000');
+for (const name of ['dashboard','admin','leaderboard']) {
+    const page = fs.readFileSync(new URL(name + '.html', root), 'utf8');
+    assert.ok(page.includes('src="./js/money.js"'));
+}
 vm.runInContext(familyOffers, ctx);
 vm.runInContext(`currentCourtship = ${JSON.stringify(fixture.courtship)}`, ctx);
 await ctx.window.proposeMarriage('saver');
