@@ -58,14 +58,16 @@
             background: rgba(244, 63, 94, 0.08);
         }
     </style>
+    <link rel="icon" href="./assets/mark.svg">
+    <link rel="stylesheet" href="./css/play.css">
 </head>
-<body>
+<body class="play game">
 <a class="skip-link" href="#mainContent">Skip to dashboard</a>
 
     <!-- ── Navbar ── -->
     <nav class="navbar-glass">
         <div style="max-width: 1200px; margin: 0 auto; padding: 0 1rem; display: flex; justify-content: space-between; align-items: center;">
-            <span class="navbar-brand-custom g-text">Money Master</span>
+            <span class="brand">Money Master</span>
             <div style="display: flex; align-items: center; gap: 0.75rem;">
                 <span id="userName" style="color: var(--text-secondary); font-size: 0.85rem;"></span>
                 <span class="badge-glow" id="monthBadge">Month 1</span>
@@ -81,40 +83,64 @@
 
     <div class="guest-notice" id="soloIntro" role="status" hidden></div>
     <section class="glass-card guest-results" id="soloResults" hidden>
-        <div class="section-icon icon-success"><i class="fa-solid fa-trophy"></i></div>
+        <div class="section-icon icon-success" aria-hidden="true">🏆</div>
         <h1 class="g-text">12 months complete</h1>
         <p>Financial Health Score</p>
         <strong id="soloScore"></strong>
         <p>Final net worth</p>
         <strong id="soloWorth"></strong>
+        <div id="yearRecap"></div>
         <p>Your result stays separate from the hosted leaderboard.</p>
         <a href="/" class="btn-glow">Return home</a>
     </section>
     <main class="dashboard-layout" id="mainContent" tabindex="-1">
 
-        <!-- ── Net Worth Hero ── -->
-        <div class="net-worth-display animate-fade-in-up" style="margin-top: 1.5rem; margin-bottom: 0.5rem;">
-            <div class="net-worth-label">Total Net Worth</div>
-            <div class="net-worth-value" id="netWorthVal">₹0</div>
-            <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 0.5rem;">
-                <span id="riskBadge" style="font-size: 0.75rem; color: var(--text-muted);">
-                    <i class="fa-solid fa-gauge"></i> Risk: <span id="riskVal">—</span>
-                </span>
-                <span id="trustBadge" style="display:none;">
-                    <span id="trustVal">0</span>
-                </span>
+        <section class="chapter" aria-labelledby="chapterTitle">
+            <div class="chapter-info">
+                <div class="eyeline" id="chapterNumber">Loading your game…</div>
+                <h1 id="chapterTitle"></h1>
+                <div class="balances">
+                    <div>Net worth <strong id="netWorthVal">—</strong></div>
+                    <div>Cash <strong id="cashVal">—</strong></div>
+                </div>
             </div>
-        </div>
+            <img src="./assets/skyline.svg" alt="">
+            <ol id="timeline" aria-label="Your year"></ol>
+        </section>
 
-        <!-- ── PRIMARY: Liquid Cash (sits with net worth) ── -->
-        <div class="glass-card cash-highlight animate-fade-in-up">
-            <span class="stat-icon" style="color: var(--accent-emerald);"><i class="fa-solid fa-wallet"></i></span>
+        <section class="next" id="actionBanner" aria-live="polite" hidden>
             <div>
-                <div class="stat-label">Liquid Cash</div>
-                <div class="stat-value" id="cashVal">₹0</div>
+                <div class="eyeline" id="taskLabel"></div>
+                <h2 id="actionBannerTitle"></h2>
+                <p id="actionBannerText"></p>
             </div>
+            <button class="btn-primary" id="actionBannerBtn"></button>
+            <button class="btn-glow-success" id="endTurnBtn" hidden>Lock this turn</button>
+        </section>
+
+        <div class="tab-bar" id="tabBar">
+            <button class="tab-btn active" data-tab="home">Overview</button>
+            <button class="tab-btn" data-tab="invest">Invest</button>
+            <button class="tab-btn" data-tab="protect">Loans &amp; cover</button>
+            <button class="tab-btn" data-tab="history">History</button>
         </div>
 
+        <div class="tab-panel active" id="tab-home">
+        <section class="recap glass-card mb-section" id="monthRecap" hidden>
+            <div class="recap-heading"><h2>What changed</h2><button class="text-btn" id="viewHistory">Full history →</button></div>
+            <p id="worthChange"></p>
+            <ul id="monthEvents"></ul>
+        </section>
+        <section class="goal-card" id="goalCard" hidden>
+            <div class="recap-heading"><h3 id="goalTitle"></h3><strong id="healthScore"></strong></div>
+            <p id="goalText"></p>
+            <div class="progress-line"><progress id="goalProgress" aria-labelledby="goalTitle" max="100"></progress><span id="goalPct"></span></div>
+        </section>
+        <div id="guide"></div>
+        <div class="account-line">
+          <h2>Your finances</h2><span id="riskBadge">Risk <span id="riskVal"></span></span>
+          <span id="trustBadge" hidden><span id="trustVal"></span></span>
+        </div>
         <!-- ── SECONDARY: Stocks / Gold / Emergency Fund / Loans ── -->
         <div class="stats-grid stagger-children mb-section">
             <div class="stat-card stat-info">
@@ -138,71 +164,6 @@
                 <span class="stat-icon"><i class="fa-solid fa-hand-holding-dollar"></i></span>
                 <span class="stat-label">Active Loans</span>
                 <span class="stat-value" id="loanVal">₹0</span>
-            </div>
-        </div>
-
-        <!-- ── EXPANDED INVESTMENT PORTFOLIO ── -->
-        <div class="glass-card mb-section" id="investmentPortfolioCard">
-            <div class="section-header">
-                <div class="section-icon icon-primary"><i class="fa-solid fa-chart-pie"></i></div>
-                <div>
-                    <div class="section-title">Investment Portfolio</div>
-                    <div class="section-subtitle">Different products behave differently; fees, market risk and lock-ins affect your available cash.</div>
-                </div>
-            </div>
-            <div style="font-size:1.4rem;font-weight:800;margin-bottom:0.75rem;" id="investmentPortfolioVal">₹0</div>
-            <div id="investmentPortfolioSummary" style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.75rem;"></div>
-            <div id="investmentPortfolioList" style="display:grid;gap:0.6rem;">
-                <div style="color:var(--text-muted);font-size:0.85rem;">No additional investment products yet.</div>
-            </div>
-        </div>
-
-        <!-- ── TERTIARY: other state info — smaller, muted, no hover lift ── -->
-        <div class="stats-grid mb-section">
-            <div class="stat-card stat-tier-tertiary">
-                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-hourglass-half"></i></span>
-                <span class="stat-label">Pending Cash</span>
-                <span class="stat-value" id="pendingVal" style="color: var(--text-secondary);">₹0</span>
-            </div>
-            <div class="stat-card stat-tier-tertiary">
-                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-city"></i></span>
-                <span class="stat-label">Lifestyle</span>
-                <span class="stat-value" id="lifestyleVal" style="color: var(--text-secondary);">—</span>
-            </div>
-            <div class="stat-card stat-tier-tertiary">
-                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-motorcycle"></i></span>
-                <span class="stat-label">Bike</span>
-                <span class="stat-value" id="bikeVal" style="color: var(--text-secondary);">—</span>
-            </div>
-            <div class="stat-card stat-tier-tertiary">
-                <span class="stat-icon" style="color: var(--accent-rose);"><i class="fa-solid fa-ring"></i></span>
-                <span class="stat-label">Relationship</span>
-                <span class="stat-value" id="relationshipVal" style="color: var(--text-secondary);">Single</span>
-            </div>
-        </div>
-
-
-        <p id="expenseSummary" style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:1rem; overflow-wrap:anywhere;"></p>
-        <!-- ══ TAB BAR — kills the single long scroll ══ -->
-        <div class="tab-bar" id="tabBar">
-            <button class="tab-btn active" data-tab="home">🏠 Home</button>
-            <button class="tab-btn" data-tab="invest">📈 Invest</button>
-            <button class="tab-btn" data-tab="protect">🛡️ Loans &amp; Cover</button>
-            <button class="tab-btn" data-tab="history">📜 History</button>
-        </div>
-
-        <div class="tab-panel active" id="tab-home">
-        <!-- ══ ACTION REQUIRED BANNER ══
-             The old dashboard gave no indication that the player owed a decision.
-             Players sat on the page waiting for something to happen. -->
-        <div id="actionBanner" class="glass-card mb-section" style="display:none; border-left: 4px solid var(--accent-amber); background: rgba(245,158,11,0.06);" role="alert" aria-live="assertive">
-            <div style="display:flex; align-items:center; gap:1rem; flex-wrap:wrap;">
-                <i class="fa-solid fa-circle-exclamation" style="font-size:1.5rem; color: var(--accent-amber);"></i>
-                <div style="flex:1; min-width:200px;">
-                    <div style="font-weight:700; font-size:1rem;" id="actionBannerTitle">Action required</div>
-                    <div style="font-size:0.85rem; color: var(--text-muted);" id="actionBannerText"></div>
-                </div>
-                <button class="btn-primary" id="actionBannerBtn" style="font-size:0.85rem; padding:0.5rem 1.25rem;">Allocate now</button>
             </div>
         </div>
 
@@ -250,9 +211,167 @@
             </div>
         </div>
 
+        <!-- ── TERTIARY: other state info — smaller, muted, no hover lift ── -->
+        <div class="stats-grid mb-section">
+            <div class="stat-card stat-tier-tertiary">
+                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-hourglass-half"></i></span>
+                <span class="stat-label">Pending Cash</span>
+                <span class="stat-value" id="pendingVal" style="color: var(--text-secondary);">₹0</span>
+            </div>
+            <div class="stat-card stat-tier-tertiary">
+                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-city"></i></span>
+                <span class="stat-label">Lifestyle</span>
+                <span class="stat-value" id="lifestyleVal" style="color: var(--text-secondary);">—</span>
+            </div>
+            <div class="stat-card stat-tier-tertiary">
+                <span class="stat-icon" style="color: var(--text-muted);"><i class="fa-solid fa-motorcycle"></i></span>
+                <span class="stat-label">Bike</span>
+                <span class="stat-value" id="bikeVal" style="color: var(--text-secondary);">—</span>
+            </div>
+            <div class="stat-card stat-tier-tertiary">
+                <span class="stat-icon" style="color: var(--accent-rose);"><i class="fa-solid fa-ring"></i></span>
+                <span class="stat-label">Relationship</span>
+                <span class="stat-value" id="relationshipVal" style="color: var(--text-secondary);">Single</span>
+            </div>
+        </div>
+
+
+        <p id="expenseSummary" style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:1rem; overflow-wrap:anywhere;"></p>
+        <!-- ══ TAB BAR — kills the single long scroll ══ -->
         </div><!-- /tab-home -->
 
         <div class="tab-panel" id="tab-invest">
+        <!-- ══ MONTHLY ALLOCATION ══ -->
+        <div id="allocSection" class="glass-card mb-section animate-fade-in-up" style="display:none;">
+            <div class="section-header">
+                <div class="section-icon icon-primary"><i class="fa-solid fa-scale-balanced"></i></div>
+                <div>
+                    <div class="section-title">Allocate This Month's Cash</div>
+                    <div class="section-subtitle">Invest what you want. Anything left over simply stays as cash.</div>
+                </div>
+            </div>
+
+            <div style="text-align:center; margin-bottom:1.25rem;">
+                <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.06em; color: var(--text-muted);">Available to allocate</div>
+                <div id="allocAvailable" style="font-size:2rem; font-weight:800;">₹0</div>
+                <div role="status" id="allocRemaining" style="font-size:0.85rem; margin-top:0.25rem;"></div>
+            </div>
+
+            <div class="plans">
+                <strong>Try a split</strong>
+                <p>Replace the draft below. You can edit every amount before you confirm.</p>
+                <div class="plan-buttons">
+                    <button type="button" data-plan="cash">Keep cash</button>
+                    <button type="button" data-plan="reserve">Build a reserve</button>
+                    <button type="button" data-plan="growth">Take more risk</button>
+                </div>
+                <p id="planPreview" role="status"></p>
+            </div>
+            <div class="quick-grid">
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-chart-line" style="margin-right:0.35rem;"></i>Stocks</span>
+                    <input type="number" min="0" step="any" value="0" id="allocStocks" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-coins" style="margin-right:0.35rem;"></i>Gold</span>
+                    <input type="number" min="0" step="any" value="0" id="allocGold" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-shield-halved" style="margin-right:0.35rem;"></i>Emergency Fund</span>
+                    <input type="number" min="0" step="any" value="0" id="allocEf" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;" id="allocPrepayWrap">
+                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-hand-holding-dollar" style="margin-right:0.35rem;"></i>Repay Loan <span id="allocPrepayMax" style="color:var(--text-muted);"></span></span>
+                    <input type="number" min="0" step="any" value="0" id="allocPrepay" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
+                </label>
+            </div>
+
+            <details class="extras"><summary>More investments <span>11 options</span></summary>
+                <div class="quick-grid">
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Bank FD · 3m <small>· low risk, 2% early exit</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocBankFd" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Treasury Bill · 6m <small>· locked, 1% early exit</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocTreasuryBill" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Liquid Mutual Fund <small>· easy access, NAV risk</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocLiquidFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Arbitrage Mutual Fund <small>· low volatility, not risk-free</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocArbitrageFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Nifty 50 Index Fund <small>· equity market risk</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocIndexFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Flexi-cap Fund <small>· higher volatility and fee</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocFlexiCap" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Balanced Advantage <small>· may lag a rally</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocBalancedAdvantage" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Gold ETF <small>· follows gold; price can fall</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocGoldEtf" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">Small Business / Resale Venture <small>· very high risk, 6-month target lock</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocBusinessVenture" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">PPF <small>· long-term lock-in</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocPpf" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                <label class="choice-card" style="display:block;">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">NPS <small>· retirement lock-in</small></span>
+                    <input type="number" min="0" step="any" value="0" id="allocNps" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
+                </label>
+                </div>
+            </details>
+            <details class="extras"><summary>Portfolio risk, fees &amp; liquidity</summary>
+            <div class="glass-card" id="investmentTensionPanel" style="margin-top:1rem;padding:1rem;border:1px solid var(--border-glass);">
+                <div style="font-weight:700;margin-bottom:0.25rem;">Decision Tension Check</div>
+                <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.8rem;">This does not choose for you. It shows the consequences your allocation creates.</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.65rem;">
+                    <div class="stat-card"><span class="stat-label">Risk-weighted exposure</span><span class="stat-value" id="allocRiskExposure">₹0</span></div>
+                    <div class="stat-card"><span class="stat-label">Locked / penalty-bound</span><span class="stat-value" id="allocLockedCapital">₹0</span></div>
+                    <div class="stat-card"><span class="stat-label">Accessible cushion</span><span class="stat-value" id="allocAccessibleCushion">₹0</span></div>
+                    <div class="stat-card"><span class="stat-label">Portfolio value · P/L</span><span class="stat-value" id="allocPortfolioValue">₹0</span></div>
+                    <div class="stat-card"><span class="stat-label">Estimated monthly fees</span><span class="stat-value" id="allocFeesEstimate">₹0</span></div>
+                    <div class="stat-card"><span class="stat-label">Next maturity</span><span class="stat-value" id="allocNextMaturity">None</span></div>
+                </div>
+                <div id="allocTensionMessage" aria-live="polite" style="font-size:0.82rem;line-height:1.5;margin-top:0.8rem;color:var(--text-secondary);"></div>
+            </div>
+
+            </details>
+            <p id="planRisk"></p>
+            <div style="display:flex; gap:0.75rem; margin-top:1.25rem; flex-wrap:wrap;">
+                <button class="btn-primary" id="allocSubmit" style="flex:1; min-width:180px;">Confirm allocation</button>
+            </div>
+        </div>
+
+        <!-- ── EXPANDED INVESTMENT PORTFOLIO ── -->
+        <div class="glass-card mb-section" id="investmentPortfolioCard">
+            <div class="section-header">
+                <div class="section-icon icon-primary"><i class="fa-solid fa-chart-pie"></i></div>
+                <div>
+                    <div class="section-title">Investment Portfolio</div>
+                    <div class="section-subtitle">Different products behave differently; fees, market risk and lock-ins affect your available cash.</div>
+                </div>
+            </div>
+            <div style="font-size:1.4rem;font-weight:800;margin-bottom:0.75rem;" id="investmentPortfolioVal">₹0</div>
+            <div id="investmentPortfolioSummary" style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.75rem;"></div>
+            <div id="investmentPortfolioList" style="display:grid;gap:0.6rem;">
+                <div style="color:var(--text-muted);font-size:0.85rem;">No additional investment products yet.</div>
+            </div>
+        </div>
+
         <!-- ══ LONG-TERM INVESTMENT HORIZON LAB ══ -->
         <div class="glass-card mb-section" id="longTermProjectionCard">
             <div class="section-header">
@@ -302,142 +421,9 @@
             <p id="projectionAssumption" style="font-size:0.75rem;line-height:1.45;color:var(--text-muted);margin:0.85rem 0 0;">Illustrative game assumptions only. Market-linked returns are not guaranteed; taxes, fees and inflation are excluded.</p>
         </div>
 
-        <!-- ══ MONTHLY ALLOCATION ══ -->
-        <div id="allocSection" class="glass-card mb-section animate-fade-in-up" style="display:none;">
-            <div class="section-header">
-                <div class="section-icon icon-primary"><i class="fa-solid fa-scale-balanced"></i></div>
-                <div>
-                    <div class="section-title">Allocate This Month's Cash</div>
-                    <div class="section-subtitle">Invest what you want. Anything left over simply stays as cash.</div>
-                </div>
-            </div>
-
-            <div style="text-align:center; margin-bottom:1.25rem;">
-                <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.06em; color: var(--text-muted);">Available to allocate</div>
-                <div id="allocAvailable" style="font-size:2rem; font-weight:800;">₹0</div>
-                <div id="allocRemaining" style="font-size:0.85rem; margin-top:0.25rem;"></div>
-            </div>
-
-            <div style="font-size:0.82rem;color:var(--text-secondary);border-left:3px solid var(--accent-amber);padding:0.6rem 0.75rem;margin-bottom:1rem;background:rgba(245,158,11,0.06);border-radius:0.35rem;">
-                <strong>Choose carefully:</strong> a high return can come with a deeper fall, a low-risk product can lag rising costs, and locked money cannot cover a surprise expense. The same market path applies to every player.
-            </div>
-            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap:0.85rem;">
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-chart-line" style="margin-right:0.35rem;"></i>Stocks</span>
-                    <input type="number" min="0" step="1000" value="0" id="allocStocks" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-coins" style="margin-right:0.35rem;"></i>Gold</span>
-                    <input type="number" min="0" step="1000" value="0" id="allocGold" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-shield-halved" style="margin-right:0.35rem;"></i>Emergency Fund</span>
-                    <input type="number" min="0" step="1000" value="0" id="allocEf" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Bank FD · 3m <small>· low risk, 2% early exit</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocBankFd" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Treasury Bill · 6m <small>· locked, 1% early exit</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocTreasuryBill" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Liquid Mutual Fund <small>· easy access, NAV risk</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocLiquidFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Arbitrage Mutual Fund <small>· low volatility, not risk-free</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocArbitrageFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Nifty 50 Index Fund <small>· equity market risk</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocIndexFund" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Flexi-cap Fund <small>· higher volatility and fee</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocFlexiCap" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Balanced Advantage <small>· may lag a rally</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocBalancedAdvantage" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Gold ETF <small>· follows gold; price can fall</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocGoldEtf" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Small Business / Resale Venture <small>· very high risk, 6-month target lock</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocBusinessVenture" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">PPF <small>· long-term lock-in</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocPpf" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">NPS <small>· retirement lock-in</small></span>
-                    <input type="number" min="0" step="500" value="0" id="allocNps" class="input-glass alloc-input" style="width:100%;margin-top:0.4rem;">
-                </label>
-                <label class="choice-card" style="display:block;" id="allocPrepayWrap">
-                    <span style="font-size:0.8rem; color:var(--text-muted);"><i class="fa-solid fa-hand-holding-dollar" style="margin-right:0.35rem;"></i>Repay Loan <span id="allocPrepayMax" style="color:var(--text-muted);"></span></span>
-                    <input type="number" min="0" step="1000" value="0" id="allocPrepay" class="input-glass alloc-input" style="width:100%; margin-top:0.4rem;">
-                </label>
-            </div>
-
-            <div class="glass-card" id="investmentTensionPanel" style="margin-top:1rem;padding:1rem;border:1px solid var(--border-glass);">
-                <div style="font-weight:700;margin-bottom:0.25rem;">Decision Tension Check</div>
-                <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.8rem;">This does not choose for you. It shows the consequences your allocation creates.</div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.65rem;">
-                    <div class="stat-card"><span class="stat-label">Risk-weighted exposure</span><span class="stat-value" id="allocRiskExposure">₹0</span></div>
-                    <div class="stat-card"><span class="stat-label">Locked / penalty-bound</span><span class="stat-value" id="allocLockedCapital">₹0</span></div>
-                    <div class="stat-card"><span class="stat-label">Accessible cushion</span><span class="stat-value" id="allocAccessibleCushion">₹0</span></div>
-                    <div class="stat-card"><span class="stat-label">Portfolio value · P/L</span><span class="stat-value" id="allocPortfolioValue">₹0</span></div>
-                    <div class="stat-card"><span class="stat-label">Estimated monthly fees</span><span class="stat-value" id="allocFeesEstimate">₹0</span></div>
-                    <div class="stat-card"><span class="stat-label">Next maturity</span><span class="stat-value" id="allocNextMaturity">None</span></div>
-                </div>
-                <div id="allocTensionMessage" aria-live="polite" style="font-size:0.82rem;line-height:1.5;margin-top:0.8rem;color:var(--text-secondary);"></div>
-            </div>
-
-            <div style="display:flex; gap:0.75rem; margin-top:1.25rem; flex-wrap:wrap;">
-                <button class="btn-primary" id="allocSubmit" style="flex:1; min-width:180px;">Confirm Allocation</button>
-            </div>
-        </div>
-
         </div><!-- /tab-invest -->
 
         <div class="tab-panel" id="tab-protect">
-        <!-- ══ LOANS (secondary — collapsed by default) ══ -->
-        <div id="loanSection" class="glass-card mb-section" style="display:none;">
-            <div class="section-header">
-                <div class="section-icon icon-danger" style="background: rgba(244,63,94,0.1); color: var(--accent-rose);"><i class="fa-solid fa-building-columns"></i></div>
-                <div>
-                    <div class="section-title">Loans 🏦</div>
-                    <div class="section-subtitle" id="loanSubtitle">Borrow to seize an opportunity — repay with interest every month.</div>
-                </div>
-            </div>
-            <div>
-
-            <div id="loanList" style="margin-bottom:1rem;"></div>
-
-            <div id="loanForm" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px,1fr)); gap:0.85rem; align-items:end;">
-                <label style="display:block;">
-                    <span style="font-size:0.8rem; color:var(--text-muted);">Amount (₹)</span>
-                    <input type="number" min="0" step="5000" value="50000" id="loanAmount" class="input-glass" style="width:100%; margin-top:0.4rem;">
-                </label>
-                <label style="display:block;">
-                    <span style="font-size:0.8rem; color:var(--text-muted);">Term</span>
-                    <select id="loanTerm" class="input-glass" style="width:100%; margin-top:0.4rem;">
-                        <option value="3">3 months</option>
-                        <option value="6" selected>6 months</option>
-                        <option value="12">12 months</option>
-                    </select>
-                </label>
-                <button class="btn-primary" id="loanSubmit" style="height:42px;">Take Loan</button>
-            </div>
-            <div id="loanQuote" style="font-size:0.85rem; color: var(--text-muted); margin-top:0.85rem;"></div>
-            </div>
-        </div>
-
         <!-- ══ SPOUSE NEGOTIATION (ADR-014) ══ -->
         <div id="negotiationSection" class="glass-card mb-section animate-fade-in-up" style="display:none;">
             <div class="section-header">
@@ -498,12 +484,44 @@
              permanently expanded alongside the primary decision, which is what made
              the page feel complicated: four panels competing for attention with no
              indication of which one the player actually had to act on. -->
+        <!-- ══ LOANS (secondary — collapsed by default) ══ -->
+        <div id="loanSection" class="glass-card mb-section" style="display:none;">
+            <div class="section-header">
+                <div class="section-icon icon-danger" style="background: rgba(244,63,94,0.1); color: var(--accent-rose);"><i class="fa-solid fa-building-columns"></i></div>
+                <div>
+                    <div class="section-title">Loans 🏦</div>
+                    <div class="section-subtitle" id="loanSubtitle">Borrow to seize an opportunity — repay with interest every month.</div>
+                </div>
+            </div>
+            <div>
+
+            <div id="loanList" style="margin-bottom:1rem;"></div>
+
+            <div id="loanForm" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px,1fr)); gap:0.85rem; align-items:end;">
+                <label style="display:block;">
+                    <span style="font-size:0.8rem; color:var(--text-muted);">Amount (₹)</span>
+                    <input type="number" min="0" step="5000" value="50000" id="loanAmount" class="input-glass" style="width:100%; margin-top:0.4rem;">
+                </label>
+                <label style="display:block;">
+                    <span style="font-size:0.8rem; color:var(--text-muted);">Term</span>
+                    <select id="loanTerm" class="input-glass" style="width:100%; margin-top:0.4rem;">
+                        <option value="3">3 months</option>
+                        <option value="6" selected>6 months</option>
+                        <option value="12">12 months</option>
+                    </select>
+                </label>
+                <button class="btn-primary" id="loanSubmit" style="height:42px;">Take Loan</button>
+            </div>
+            <div id="loanQuote" style="font-size:0.85rem; color: var(--text-muted); margin-top:0.85rem;"></div>
+            </div>
+        </div>
+
         <div id="moreOptions" class="glass-card mb-section">
             <div class="section-header">
                 <div class="section-icon icon-success"><i class="fa-solid fa-shield-heart"></i></div>
                 <div>
                     <div class="section-title">Insurance Cover 🛡️</div>
-                    <div class="section-subtitle">Protect yourself before the emergency, not after</div>
+                    <div class="section-subtitle">Compare monthly premiums and coverage.</div>
                 </div>
             </div>
             <div>
@@ -532,20 +550,7 @@
         </div>
         </div><!-- /tab-history -->
 
-        <!-- ── Status Banner ── -->
-        <div id="statusBanner" class="alert-glass alert-warning" style="display: none; justify-content: center; margin-bottom: 1rem;" role="status" aria-live="polite">
-            <i class="fa-solid fa-clock-rotate-left"></i>
-            <span style="font-weight: 600;">Waiting for admin to process next month...</span>
-        </div>
-
-        <!-- ── End Turn Button ── -->
-        <div style="text-align: center;" id="endTurnArea">
-            <button class="btn-glow-success" id="endTurnBtn" style="padding: 0.875rem 3rem; font-size: 1rem; border: none; font-family: var(--font-primary); cursor: pointer;">
-                <i class="fa-solid fa-forward-step" style="margin-right: 0.5rem;"></i>Complete Month &amp; Lock Turn
-            </button>
-        </div>
     </main>
-
     <!-- Toast container -->
     <div class="toast-container" id="toastContainer" aria-live="polite" role="status"></div>
 
@@ -556,17 +561,8 @@
     <script src="./js/mascot.js"></script>
     <script src="./js/negotiation.js"></script>
     <script src="./js/family-offers.js"></script>
+    <script src="./js/journey.js"></script>
     <script src="./js/dashboard.js"></script>
 
-    <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"
-      }
-    }
-    </script>
-    <script type="module" src="./js/mascot3d.js"></script>
 </body>
 </html>

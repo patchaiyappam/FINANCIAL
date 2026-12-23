@@ -31,6 +31,23 @@ Clearing site data removes access. Anyone using that profile can resume the game
 On a shared machine use separate browser profiles. Only completed games offer
 a replay, and only while open. Pausing preserves saves and completed scores.
 
+## Player flow
+
+Choose **Solo play** or **Hosted game**. On the first payday, pick a home
+and decide whether to buy a bike. Editing the budget adjusts unspent cash.
+Recurring living expenses begin in Month 2.
+
+The dashboard shows the current month, net worth, available cash and next
+decision. **What changed** summarizes recent events. **Full history** shows
+the complete record. Challenges use current game balances and have no effect
+on the scoring formula. The health score is the last score reported by the game.
+
+After any required family decision, select **Plan my cash**. The three sample
+splits replace the draft. Edit the amounts and check cash, risk and fees
+before confirming. Confirmation saves the allocation once for the month.
+Then finish the turn. Solo players see a net worth chart after Month 12.
+Hosted players wait for their organizer and use the shared leaderboard.
+
 ## Hosted competition
 
 The static HTML/JavaScript frontend calls Flask routes. Python engines decide

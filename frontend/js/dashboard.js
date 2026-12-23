@@ -46,7 +46,7 @@ function showToast(message, type = 'info') {
     };
     toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span></span>`;
     toast.querySelector('span').textContent = message;
-    container.appendChild(toast);
+    container.replaceChildren(toast);
 
     setTimeout(() => {
         toast.style.opacity = '0';
@@ -132,8 +132,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 headers: h
             });
             const data = await res.json();
-            if (res.ok) showToast(data.message, 'success');
-            else showToast(data.error, 'error');
+            if (!res.ok) showToast(data.error, 'error');
             await loadDashboard();
         } catch (err) {
             console.error(err);
@@ -204,12 +203,19 @@ async function loadDashboard(background = false) {
 
         if (task.signal.aborted || (background && isEditing())) return;
         const p = data.player;
+        if (currentMonth !== p.month) {
+            ALLOC_IDS.forEach(id => { document.getElementById(id).value = 0; });
+            document.querySelectorAll('[data-plan]').forEach(el => el.setAttribute('aria-pressed', 'false'));
+        }
         latestPlayerSnapshot = p;
         latestMonthlyExpense = Number(data.expenses?.current) || 88000;
         latestInvestmentSummary = data.investment_summary || {};
         const g = data.game;
 
-        if (guest && window.solo.render(data)) return;
+        if (guest && window.solo.render(data)) {
+            journey.finish(data);
+            return;
+        }
         if (guest && currentMonth !== p.month && !background) {
             switchTab('home');
             window.scrollTo({ top:0, behavior:'instant' });
@@ -296,9 +302,9 @@ async function loadDashboard(background = false) {
         renderMarketNews(data.market, p.month);
         renderAllocation(data.allocation, data.loan_info);
         renderLoans(data.loan_info);
-        renderActionBanner(data.allocation, p, data.courtship, data.negotiation);
+
         renderInsurance(data.insurance);
-        updateTabBadges(data.allocation);
+
         if (window.renderNegotiation) renderNegotiation(data.negotiation);
         if (window.mascotUpdate) mascotUpdate(data);
 
@@ -314,8 +320,8 @@ async function loadDashboard(background = false) {
         // Event logs
         const logContainer = document.getElementById('eventLogContainer');
         if (data.event_logs && data.event_logs.length > 0) {
-            logContainer.innerHTML = data.event_logs.reverse().map(log => {
-                const entries = (log.summary || '').split(' | ');
+            logContainer.innerHTML = data.event_logs.slice().reverse().map(log => {
+                const entries = (log.summary || '').split(/ \| (?!Gold [+-]|Liquidity |Debt |Protection |Discipline )/);
                 const monthLabel = `<div style="font-weight:700; color:var(--accent-primary); margin-bottom:0.5rem; font-size:0.85rem;">Month ${log.month}</div>`;
                 const items = entries.map(entry => {
                     let cls = 'info';
@@ -331,19 +337,11 @@ async function loadDashboard(background = false) {
             }).join('<hr style="border-color: rgba(59,130,246,0.10); margin: 1rem 0;">');
         }
 
-        // UI lock state
-        const actionButtons = document.querySelectorAll('.sell-btn');
-        const endTurnBtn = document.getElementById('endTurnBtn');
-        const statusBanner = document.getElementById('statusBanner');
-
-        if (p.status === 'waiting') {
-            actionButtons.forEach(btn => btn.disabled = true);
-            endTurnBtn.style.display = 'none';
-            statusBanner.style.display = 'flex';
-        } else {
-            actionButtons.forEach(btn => btn.disabled = false);
-            endTurnBtn.style.display = 'inline-block';
-            statusBanner.style.display = 'none';
+        journey.render(data);
+        const locked = p.status === 'waiting' || g.game_status !== 'active';
+        document.querySelectorAll('.sell-btn').forEach(btn => btn.disabled = locked);
+        for (const id of ['loanSection','moreOptions','negotiationSection','investmentPortfolioList']) {
+            document.getElementById(id).inert = locked;
         }
 
         dashboardRevision = data.revision;
@@ -351,7 +349,7 @@ async function loadDashboard(background = false) {
     } catch (err) {
         if (!task.signal.aborted) {
             console.error('Dashboard load error:', err);
-            if (guest) showToast('Could not load your saved game. Refresh to retry.', 'error');
+            if (!background) showToast('Could not load your saved game. Refresh to retry.', 'error');
         }
         if (dashboardRequest === task) dashboardRevision = null;
     } finally {
@@ -499,7 +497,7 @@ function renderInvestmentPortfolio(portfolio, month, summary = {}) {
         summaryEl.textContent = `${pnl >= 0 ? 'Gain' : 'Loss'} vs principal: ${formatINR(Math.abs(pnl))} · Estimated current-month product fees: ${formatINR(summary.estimated_monthly_fees || 0)} · ${maturity}`;
     }
     if (!positions.length) {
-        listEl.innerHTML = '<div style="color:var(--text-muted);font-size:0.85rem;">No additional investment products yet. Stocks, gold and the emergency fund remain above.</div>';
+        listEl.innerHTML = '<div style="color:var(--text-muted);font-size:0.85rem;">No additional investment products yet. See stocks, gold and your emergency fund in Overview.</div>';
         return;
     }
     listEl.innerHTML = positions.map(pos => {
@@ -516,7 +514,7 @@ function renderInvestmentPortfolio(portfolio, month, summary = {}) {
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.75rem;border:1px solid var(--border-subtle);border-radius:0.65rem;">
             <div style="min-width:180px;flex:1;">
                 <div style="font-size:0.88rem;font-weight:650;">${INVESTMENT_LABELS[pos.key]}</div>
-                <div style="font-size:0.72rem;color:var(--text-muted);">${lockText} · principal ${formatINR(principal)} · current monthly fee ${formatINR(value * monthlyFee)}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">${lockText} · principal ${formatINR(principal)} · current monthly fee ${formatINR(pos.value * monthlyFee)}</div>
             </div>
             <div style="text-align:right;">
                 <div style="font-size:0.95rem;font-weight:750;">${formatINR(pos.value)}</div>
@@ -644,40 +642,6 @@ function renderMarketNews(market, month) {
     gEl.style.color = pctColor(market.gold_pct);
 }
 
-// ── ACTION BANNER ────────────────────────────────────────────────────────────
-function renderActionBanner(alloc, player, courtship, negotiation) {
-    const banner = document.getElementById('actionBanner');
-    if (!banner) return;
-    const marriagePending = courtship && player.month === courtship.marriage_month && !player.spouse_archetype;
-    const functionPending = negotiation && negotiation.active;
-    if (marriagePending || functionPending) {
-        banner.style.display = 'block';
-        document.getElementById('actionBannerTitle').innerText = marriagePending ? 'Your family wants to discuss marriage' : 'Your spouse has planned a big family function';
-        document.getElementById('actionBannerText').innerText = marriagePending
-            ? 'Month ' + player.month + ' is on hold. Compare the spouse profiles and choose a partner or stay single before continuing.'
-            : 'Discuss the proposed budget and confirm your decision before completing this month.';
-        document.getElementById('actionBannerBtn').innerText = marriagePending ? 'Meet the candidates' : 'Discuss the budget';
-        document.getElementById('actionBannerBtn').onclick = () => {
-            switchTab(marriagePending ? 'home' : 'protect');
-            document.getElementById(marriagePending ? 'courtshipSection' : 'negotiationSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        };
-        return;
-    }
-    document.getElementById('actionBannerBtn').innerText = 'Allocate cash';
-    if (alloc && alloc.required && !alloc.done) {
-        banner.style.display = 'block';
-        document.getElementById('actionBannerTitle').innerText = 'Allocation required';
-        document.getElementById('actionBannerText').innerText =
-            `You have ${formatINR(alloc.available_cash)} sitting idle. Decide where it goes before ending Month ${player.month}.`;
-        document.getElementById('actionBannerBtn').onclick = () => {
-            switchTab('invest');
-            document.getElementById('allocSection').scrollIntoView({ behavior: 'smooth', block: 'center' });
-        };
-    } else {
-        banner.style.display = 'none';
-    }
-}
-
 // ── MONTHLY ALLOCATION ───────────────────────────────────────────────────────
 function renderAllocation(alloc, loanInfo) {
     const sec = document.getElementById('allocSection');
@@ -723,13 +687,24 @@ function recalcAllocation() {
     const invested = allocTotal();
     const remainder = allocAvailableRaw - invested;
 
-    // Only ONE way to fail now: trying to invest more than you have.
-    if (remainder < -1) {
+
+    const invalid = ALLOC_IDS.some(id => {
+        const input = document.getElementById(id);
+        return input.validity.badInput || Number(input.value) < 0;
+    });
+    const preview = document.getElementById('planPreview');
+    preview.textContent = invalid || remainder < -0.001 ? '' :
+        formatINR(invested) + ' assigned · ' + formatINR(Math.max(0,remainder)) + ' stays in cash';
+    if (invalid) {
+        msg.textContent = 'Use zero or a positive amount in each field.';
+        btn.disabled = true;
+    } else if (remainder < -0.001) {
         msg.innerHTML = `<span style="color: var(--accent-rose);">Over by ${formatINR(Math.abs(remainder))}</span>`;
         btn.disabled = true;
     } else {
-        msg.innerHTML = `<span style="color: var(--text-muted);">Remaining stays as cash: <strong style="color: var(--accent-emerald);">${formatINR(Math.max(0, remainder))}</strong></span>`;
+        msg.textContent = '';
         btn.disabled = false;
+        btn.textContent = invested > 0 ? 'Confirm this split' : 'Confirm · keep all cash';
     }
     updateInvestmentTensionPreview();
 }
@@ -831,6 +806,8 @@ function updateInvestmentTensionPreview() {
     if (riskPct < 10) warnings.push('Low market exposure may protect stability, but may miss some upside in a strong market. The game does not guarantee that taking more risk will pay off.');
     if (!warnings.length) warnings.push('No allocation maximizes growth, liquidity and risk protection together. Your decision trades one advantage against another; the actual shared market result arrives after allocation.');
     messageEl.textContent = warnings.join(' ');
+    document.getElementById('planRisk').textContent =
+        'Estimated cushion after this split · ' + cushionMonths.toFixed(1) + ' months of living costs';
 }
 
 // ── LOANS ────────────────────────────────────────────────────────────────────
@@ -924,6 +901,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function submitAllocation() {
     const btn = document.getElementById('allocSubmit');
+    if (btn.disabled) return;
     btn.disabled = true;
     const payload = {
         stocks: parseFloat(document.getElementById('allocStocks').value) || 0,
@@ -950,7 +928,7 @@ async function submitAllocation() {
         });
         const d = await res.json();
         if (res.ok) {
-            showToast(d.message || 'Allocation confirmed', 'success');
+            document.querySelectorAll('[data-plan]').forEach(el => el.setAttribute('aria-pressed', 'false'));
             ALLOC_IDS.forEach(id => { document.getElementById(id).value = 0; });
             await loadDashboard();
         } else {
@@ -1080,7 +1058,7 @@ function updateTabBadges(alloc) {
     const investBtn = document.querySelector('.tab-btn[data-tab="invest"]');
     if (!investBtn) return;
     const needed = alloc && alloc.required && !alloc.done;
-    investBtn.innerHTML = needed ? '📈 Invest <span style="color:var(--accent-amber);">●</span>' : '📈 Invest';
+    investBtn.innerHTML = needed ? 'Invest <span aria-hidden="true">●</span>' : 'Invest';
     if (needed) investBtn.classList.add('pulse-action');
     else investBtn.classList.remove('pulse-action');
 }

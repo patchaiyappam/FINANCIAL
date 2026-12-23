@@ -4,7 +4,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         while (retries--) {
             const { data: { session } } = await window.supabase.auth.getSession();
             if (session) {
-                console.log("Session READY:", session);
                 return session;
             }
             console.log("Waiting for session...");

@@ -15,6 +15,7 @@ async function check() {
         let admin = false
         let absent = false
         let committed = null
+        let waiting = false
         page.on('pageerror', err => errors.push(err.message))
         page.on('console', msg => {
             if (msg.type() === 'error' && /load error/i.test(msg.text())) errors.push(msg.text())
@@ -54,7 +55,7 @@ async function check() {
                     : [],
                 '/api/dashboard': {
                     game:{game_status:'active',current_month:7},
-                    player:{month:7,spouse_archetype:'teacher',cash:50000,net_worth:65000,status:'active'},
+                    player:{month:7,spouse_archetype:'teacher',cash:50000,net_worth:65000,status:waiting?'waiting':'active'},
                     allocation:{required:true,done:false,available_cash:50000},
                     negotiation:{active:!committed,round:1,max_rounds:3,satisfaction:60,
                         proposal:{title:'Family function',description:'Decide together',ask:30000}},
@@ -99,6 +100,14 @@ async function check() {
         await page.waitForSelector('#negotiationSection',{state:'hidden'})
         assert.equal(committed.pending_id,42)
         assert.equal(committed.message,'no')
+        await page.locator('#actionBanner[data-task=allocate]').waitFor()
+        waiting = true
+        await page.reload()
+        await page.getByText('Turn locked',{exact:true}).waitFor()
+        assert(!await page.isVisible('#endTurnBtn'))
+        assert(!await page.isVisible('#actionBannerBtn'))
+        await page.click('[data-tab=invest]')
+        assert(!await page.isVisible('#allocSection'))
         game.game_status = 'ended'
         await page.goto(origin + '/leaderboard.html')
         await page.getByText('Final Results',{exact:true}).waitFor()

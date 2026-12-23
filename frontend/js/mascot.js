@@ -131,7 +131,7 @@
             '<div id="mascotBody" title="Mira — your money guide" role="button" tabindex="0" ' +
             'aria-label="Mira, your guide. Activate to repeat the current tip.">' +
             CHARACTER_SVG + '</div>';
-        document.body.appendChild(el);
+        (document.getElementById('guide') || document.body).appendChild(el);
         const body = document.getElementById('mascotBody');
         const replay = () => { if (_lastMessage) show(_lastMessage, true); };
         body.addEventListener('click', replay);
@@ -162,7 +162,7 @@
     function show(msg, force) {
         ensureDom();
         const bubble = document.getElementById('mascotBubble');
-        bubble.innerHTML = msg;
+        bubble.textContent = msg.replace(/<\/?strong>/g, '').replaceAll('&amp;', '&');
         bubble.classList.add('show');
         clearTimeout(_hideTimer);
         _hideTimer = setTimeout(() => bubble.classList.remove('show'), force ? 6000 : 10000);
@@ -178,21 +178,25 @@
         const m = p.month || 1;
         const rs = (v) => '₹' + Math.round(v).toLocaleString('en-IN');
 
+        if (p.status === 'waiting')
+            return ['wait' + m, 'sleepy', 'Your turn is locked. You can review the month in History while the organizer waits for other players.'];
+
         if (p.net_worth < 0)
             return ['neg' + m, 'worried',
                 'Your net worth has gone <strong>negative</strong>. Clear debt before the interest compounds. 😰'];
-
-        if (alloc.required && !alloc.done)
-            return ['alloc' + m, 'alert',
-                `You have <strong>${rs(alloc.available_cash)}</strong> sitting idle! Open the <strong>Invest</strong> tab and put it to work. 📈`];
 
         if (data.courtship && m === data.courtship.marriage_month && data.game && data.game.marriage_round_active && !p.spouse_archetype)
             return ['wed' + m, 'excited',
                 "Your family has suggested potential spouses. Compare their monthly income and expenses, then choose one or skip marriage. Household changes begin next month."];
 
+        if (data.negotiation?.active)
+            return ['family' + m, 'alert', 'Check what the family function will leave for household expenses. You can suggest a different amount.'];
+        if (alloc.required && !alloc.done)
+            return ['alloc' + m, 'alert', 'Compare cash, an emergency reserve and stocks in Invest. Your split is a draft until you confirm.'];
+
         if (market.stock_pct <= -0.10)
             return ['crash' + m, 'worried',
-                `<strong>${market.name}</strong> just hit the market. 📉 Don't panic-sell — holding through March 2020 was the winning move. 🧘`];
+                `<strong>${market.name}</strong> just hit the market. 📉 Don't panic-sell — check your cash before selling at a loss. 🧘`];
 
         if (market.stock_pct >= 0.08)
             return ['boom' + m, 'excited',
@@ -206,12 +210,8 @@
             return ['ins' + m, 'alert',
                 'Still no insurance? 🛡️ One hospital bill can undo months of good decisions. See <strong>Loans &amp; Cover</strong>.'];
 
-        if (p.status === 'waiting')
-            return ['wait' + m, 'sleepy',
-                'Turn locked — waiting for the organizer to open the next month. 😴 Take a breather.'];
-
         return ['idle' + m, 'happy',
-            `Month ${m} of 12. 🪙 Wealth is built in the boring months — check your split, then lock in. ✅`];
+            `Month ${m} of 12. 🪙 Review what changed this month before finishing your turn.`];
     }
 
     window.mascotUpdate = function (data) {
@@ -220,7 +220,7 @@
             const [key, mood, msg] = pick(data);
             _lastMessage = msg;
             setExpression(mood);
-            if (key !== _lastKey) { _lastKey = key; show(msg); }
+            if (key !== _lastKey || document.getElementById('guide')) { _lastKey = key; show(msg); }
         } catch (e) { /* the guide must never break the dashboard */ }
     };
 })();

@@ -7,7 +7,7 @@ window.solo = (() => {
 
     let paused = false;
     const descriptions = {
-        open: 'Start a private 12-month game. No account needed.',
+        open: 'Play at your pace. Resume in this browser while its site data is saved.',
         finish: 'Only games already in progress can continue.',
         paused: 'Solo play is paused. Saved games will be here when play resumes.'
     };
@@ -37,9 +37,10 @@ window.solo = (() => {
         const opening = !!document.querySelector('.allocation-grid');
         const wasPaused = paused;
         paused = mode === 'paused' || (opening && mode === 'finish');
-        if (content) content.inert = paused;
+        if (content) content.inert = paused || (opening && content.dataset.ready !== 'yes');
+        if (paused && !wasPaused) window.scrollTo({top:0,behavior:'instant'});
         if (intro) {
-            intro.hidden = false;
+            intro.hidden = !paused && !opening;
             intro.textContent = paused ? descriptions[mode] :
                 (opening ? 'Solo play · Confirm your budget to start Month 2 automatically.' :
                  'Solo play · Complete each month at your own pace. Progress is saved for this browser.');
@@ -116,7 +117,7 @@ window.solo = (() => {
                 if (!token) delete button.dataset.month;
                 const ended = token && button.dataset.ended === 'true';
                 hint.textContent = ended ? 'You finished all 12 months. Your results are saved here.' :
-                    token && mode !== 'paused' ? 'Continue your private game in this browser.' : descriptions[mode];
+                    token && mode !== 'paused' ? 'Resume here. Clearing browser data loses this game.' : descriptions[mode];
                 button.textContent = ended ? 'View my results' : token ? 'Resume Month ' + button.dataset.month : 'Play solo';
                 button.disabled = !ended && (mode === 'paused' || (!token && mode !== 'open'));
                 button.onclick = () => {

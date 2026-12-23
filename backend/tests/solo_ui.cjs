@@ -7,7 +7,8 @@ async function test(){
     async function page(path, width=1100){
         const p=await browser.newPage({viewport:{width,height:900}})
         p.setDefaultTimeout(22000)
-        p.on('pageerror',e=>errors.push(e.message))
+        p.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
+        p.on('console',msg=>{if(msg.type()==='error')console.error(msg.text())})
         p.on('dialog',d=>d.accept())
         await p.route('**/*',route=>{
             const url=new URL(route.request().url())
@@ -20,6 +21,11 @@ async function test(){
     try {
         const admin=await page('/admin.html')
         const guest=await page('/',390)
+        async function inspect(name) {
+            const overflow=await guest.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
+            if(process.env.MM_SNAPSHOTS) await guest.screenshot({path:'.test-runtime/flow-'+name+'.png'})
+            assert(overflow<=1, name+' overflows by '+overflow+'px')
+        }
         const mode=async(m,label)=>{
             await admin.check('input[name=guestMode][value='+m+']')
             await admin.click('#guestApply')
@@ -27,15 +33,38 @@ async function test(){
         }
         await guest.getByText(/Solo play is paused/).waitFor()
         assert(await guest.isDisabled('#soloStart'))
+        await inspect('lobby')
+        await guest.setViewportSize({width:1366,height:880})
+        await inspect('desktop')
+        await guest.setViewportSize({width:390,height:850})
         await mode('open','Open')
         await guest.reload()
         await guest.click('#soloStart')
         await guest.waitForURL('**/allocation.html?mode=solo')
         await guest.waitForFunction(()=>document.querySelector('#soloIntro')?.textContent.includes('Month 2'))
+        await guest.locator('#btnSubmit:enabled').waitFor()
+        await guest.locator('#openingPlan[data-ready=yes]').waitFor()
+        await inspect('opening')
+        await guest.click('#radioOuter')
+        await guest.locator('.toggle-slider').click()
+        await guest.locator('.toggle-slider').click()
+        await guest.fill('#valStocks','120000')
+        assert(await guest.isDisabled('#btnSubmit'))
+        await guest.fill('#valStocks','10000')
+        assert(await guest.isEnabled('#btnSubmit'))
         await guest.click('#btnSubmit')
         await guest.waitForURL('**/dashboard.html?mode=solo')
-        const month=async m=>guest.locator('#monthBadge').filter({hasText:'Month '+m}).waitFor()
+        const month=async m=>guest.locator('#chapterNumber').filter({hasText:'Month '+String(m).padStart(2,'0')+' / 12'}).waitFor()
         await month(2)
+        await guest.locator('#goalCard').waitFor()
+        await guest.click('#viewHistory')
+        await guest.locator('#tab-history.active').waitFor()
+        await guest.click('[data-tab=home]')
+        await guest.evaluate(()=>window.scrollTo(0,0))
+        await inspect('overview')
+        await guest.setViewportSize({width:1366,height:880})
+        await inspect('wide')
+        await guest.setViewportSize({width:390,height:850})
         await mode('paused','Paused')
         await guest.getByText(/Solo play is paused/).waitFor()
         assert(await guest.locator('#mainContent').evaluate(el=>el.inert))
@@ -50,17 +79,59 @@ async function test(){
         for(let m=2;m<=12;m++){
             await month(m)
             if(m===6){
-                await guest.click('#staySingleBtn')
-                await guest.locator('#relationshipVal').filter({hasText:/single/i}).waitFor()
+                assert(!await guest.isVisible('#endTurnBtn'))
+                await guest.click('#actionBannerBtn')
+                await inspect('offers')
+                if(process.env.MM_MARRY) {
+                    await guest.getByRole('button',{name:/Marry The Teacher/i}).click()
+                    await guest.locator('#relationshipVal').filter({hasText:/teacher/i}).waitFor()
+                } else {
+                    await guest.click('#staySingleBtn')
+                    await guest.locator('#relationshipVal').filter({hasText:/single/i}).waitFor()
+                }
             }
-            await guest.click('[data-tab=invest]')
-            if(await guest.isVisible('#allocSection')){
+            if(m===7 && process.env.MM_MARRY){
+                await guest.getByText('Discuss the budget',{exact:true}).click()
+                await guest.fill('#negoInput','no')
+                await guest.click('#negoSend')
+                await guest.click('#negoConfirmYes')
+                await guest.locator('#negotiationSection').waitFor({state:'hidden'})
+            }
+            if(await guest.isVisible('#actionBannerBtn')){
+                await guest.click('#actionBannerBtn')
+                await guest.locator('#allocSection').waitFor()
+                if(m===2){
+                    await guest.click('[data-plan=reserve]')
+                    assert(Number(await guest.inputValue('#allocEf'))>0)
+                    await inspect('invest')
+                    await guest.click('[data-plan=growth]')
+                    assert(Number(await guest.inputValue('#allocStocks'))>0)
+                    await guest.click('[data-plan=cash]')
+                    assert.equal(await guest.inputValue('#allocStocks'),'0')
+                    await guest.fill('#allocStocks','-50')
+                    assert(await guest.isDisabled('#allocSubmit'))
+                    await guest.fill('#allocStocks','500')
+                    await guest.locator('#allocSection details').first().locator('summary').click()
+                    await guest.fill('#allocLiquidFund','1500')
+                }
                 await guest.click('#allocSubmit')
                 await guest.locator('#allocSection').waitFor({state:'hidden'})
+            }
+            if(m===2){
+                await guest.locator('#endTurnBtn').waitFor()
+                await guest.click('[data-tab=invest]')
+                const holdings=await guest.innerText('#investmentPortfolioList')
+                assert.match(holdings,/Liquid Mutual Fund/)
+                assert.match(holdings,/current monthly fee/)
+                assert.doesNotMatch(holdings,/NaN/)
+                await guest.click('[data-tab=home]')
             }
             await guest.click('#endTurnBtn')
         }
         await guest.getByText('12 months complete').waitFor()
+        await guest.locator('#yearRecap .year-bars').waitFor()
+        assert.equal(await guest.locator('.year-bars div').count(),12)
+        await inspect('results')
         assert.match(await guest.innerText('#soloScore'),/\/ 100/)
         await guest.click('#soloResults a')
         await guest.getByText('View my results').waitFor()

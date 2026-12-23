@@ -77,7 +77,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         hasBike = e.target.checked;
         bikeDpwContainer.style.display = hasBike ? 'block' : 'none';
         updateFixedExpenses();
-        calculateTotal();
+        balance();
     });
 
     function updateFixedExpenses() {
@@ -94,51 +94,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    function calculateTotal() {
-        let total = parseInt(valRent.value || 0) +
-                    parseInt(valTransport.value || 0) +
-                    parseInt(valBikeDp.value || 0);
+    const plan = document.getElementById('openingPlan');
+    function setReady(ready) {
+        plan.setAttribute?.('data-ready',ready ? 'yes' : 'no');
+        plan.inert = !ready || !!(guest && window.solo.paused);
+    }
+    const misc = document.getElementById('valMisc');
+    const budget = economy.initial_budget;
+    const money = n => '₹' + n.toLocaleString('en-IN');
+    const planned = () => Number(valRent.value) + Number(valTransport.value) +
+        Number(valBikeDp.value) + [...inputs].reduce((sum, input) =>
+            input === misc ? sum : sum + Number(input.value), 0);
 
-        inputs.forEach(input => {
-            total += parseInt(input.value || 0);
-        });
-
-        // Format with Indian numbering
-        const formatted = total.toLocaleString('en-IN');
-        totalText.innerText = `₹${formatted}`;
-
-        const pct = Math.min((total / 100000) * 100, 100);
-        document.getElementById('totalBar').style.width = `${pct}%`;
-        totalRing.style.setProperty('--pct', `${pct}%`);
-
-        if (total === 100000) {
-            btnSubmit.disabled = false;
-            errorMsg.style.display = 'none';
-            statusText.innerHTML = '<span style="color: var(--accent-emerald);">✓ Budget perfectly balanced</span>';
-            totalText.className = 'total-amount text-emerald';
-        } else {
-            btnSubmit.disabled = true;
-            errorMsg.style.display = 'block';
-            const diff = 100000 - total;
-            if (diff > 0) {
-                errorMsg.innerText = `₹${diff.toLocaleString('en-IN')} remaining to allocate`;
-                statusText.innerHTML = `<span style="color: var(--accent-amber);">⚠ ₹${diff.toLocaleString('en-IN')} unallocated</span>`;
-                totalText.className = 'total-amount text-amber';
-            } else {
-                errorMsg.innerText = `Over allocated by ₹${Math.abs(diff).toLocaleString('en-IN')}`;
-                statusText.innerHTML = `<span style="color: var(--accent-rose);">✗ Over budget by ₹${Math.abs(diff).toLocaleString('en-IN')}</span>`;
-                totalText.className = 'total-amount text-rose';
-            }
-        }
+    function balance() {
+        misc.value = Math.max(0, budget - planned());
+        calculateTotal();
     }
 
-    inputs.forEach(i => i.addEventListener('input', calculateTotal));
+    function calculateTotal() {
+        const total = planned() + Number(misc.value);
+        const diff = budget - total;
+        const invalid = [...inputs].some(input => input.validity?.badInput ||
+            !Number.isSafeInteger(Number(input.value)) || Number(input.value) < 0);
+        totalText.innerText = money(total);
+        const pct = Math.max(0, Math.min(total / budget * 100, 100));
+        document.getElementById('totalBar').style.width = pct + '%';
+        totalRing.style.setProperty('--pct', pct + '%');
+        btnSubmit.disabled = invalid || diff !== 0;
+        btnSubmit.textContent = guest ? 'Confirm & start Month 2 →' : 'Lock Month 1 budget';
+        document.getElementById('openingCash').innerText = btnSubmit.disabled ? '—' :
+            money(Number(misc.value) + Number(valRent.value) + Number(valTransport.value) +
+                  Number(document.getElementById('valFood').value) + Number(document.getElementById('valFamily').value));
+        errorMsg.style.display = btnSubmit.disabled ? 'block' : 'none';
+        errorMsg.innerText = invalid ? 'Use whole rupees, zero or more.' : diff < 0 ?
+            'Reduce your plan by ' + money(-diff) : 'Assign another ' + money(diff);
+        statusText.innerText = btnSubmit.disabled ? 'Review your budget' : '✓ Every rupee accounted for';
+        totalText.className = 'total-amount ' + (btnSubmit.disabled ? 'text-rose' : 'text-emerald');
+    }
+
+    document.getElementById('balance').addEventListener('click', balance);
+    document.getElementById('allocationForm').addEventListener('submit', event => event.preventDefault());
+    inputs.forEach(input => input.addEventListener('input', input === misc ? calculateTotal : balance));
 
     // ── Submit Allocation ──
     btnSubmit.addEventListener('click', async () => {
         btnSubmit.disabled = true;
+        setReady(false);
         btnSubmit.innerHTML = '<div class="spinner-glass" style="width:20px;height:20px;border-width:2px;margin:0 auto;"></div>';
 
+        inputs.forEach(input => { if (!input.value) input.value = 0; });
         const payload = {
             rent: valRent.value,
             transport: valTransport.value,
@@ -181,14 +185,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else {
                 const data = await res.json();
                 showToast(data.error || 'Allocation failed', 'error');
-                btnSubmit.disabled = false;
-                btnSubmit.innerHTML = '<i class="fa-solid fa-check me-2"></i>Confirm Allocation';
+                calculateTotal();
+                setReady(true);
             }
         } catch (err) {
             console.error(err);
             showToast('Failed to connect to server', 'error');
-            btnSubmit.disabled = false;
-            btnSubmit.innerHTML = '<i class="fa-solid fa-check me-2"></i>Confirm Allocation';
+            calculateTotal();
+            setReady(true);
         }
     });
 
@@ -197,14 +201,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         isCity = type === 'city';
         document.getElementById('radioCity').classList.toggle('selected', isCity);
         document.getElementById('radioOuter').classList.toggle('selected', !isCity);
+        document.getElementById('radioCity').setAttribute?.('aria-pressed', String(isCity));
+        document.getElementById('radioOuter').setAttribute?.('aria-pressed', String(!isCity));
         updateFixedExpenses();
-        calculateTotal();
+        balance();
     };
-    updateFixedExpenses();
-    const otherBuckets = [...inputs].filter(input => input.id !== 'valMisc')
-        .reduce((sum, input) => sum + Number(input.value || 0), 0);
-    document.getElementById('valMisc').value = Math.max(0, economy.initial_budget - Number(valRent.value) - Number(valTransport.value) - otherBuckets);
-    calculateTotal();
+    window.selectLifestyle('city');
+    setReady(true);
 });
 
 // ── Toast Notification ──
@@ -219,7 +222,8 @@ function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast-glass toast-${type}`;
     const icon = type === 'error' ? 'fa-circle-xmark' : type === 'success' ? 'fa-circle-check' : 'fa-circle-info';
-    toast.innerHTML = `<i class="fa-solid ${icon}"></i><span>${message}</span>`;
+    toast.innerHTML = `<i class="fa-solid ${icon}"></i><span></span>`;
+    toast.querySelector("span").textContent = message;
     container.appendChild(toast);
 
     setTimeout(() => {
