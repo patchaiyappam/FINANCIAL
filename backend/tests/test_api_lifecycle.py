@@ -433,6 +433,13 @@ class ApiLifecycleTests(unittest.TestCase):
         self.db.table('player_state').update({'month': 7, 'status': 'active', 'spouse_archetype': 'saver',
                                               'cash': 4639.95, 'stocks': 21000}).eq('user_id', UID).execute()
         before = self.state()
+        self.assertEqual(self.client.get('/dashboard').get_json()['negotiation']['income'], 105000)
+        from services import ai_service
+        with patch.object(ai_service, 'ANTHROPIC_KEY', 'unused'), patch.object(ai_service, '_anthropic_call') as external:
+            self.post('/negotiate', {'message':'I feel uneasy about my parents'}, 400)
+            self.post('/negotiate', {'message':'Can we borrow?'})
+            self.post('/negotiate', {'message':'I can do 5000'})
+            external.assert_not_called()
         def talk(message):
             return self.post('/negotiate', {'message':message, 'budget':15000})['discussion']
         self.assertIn('₹10,360.05', talk('i can manage 15,000')['spouse_line'])

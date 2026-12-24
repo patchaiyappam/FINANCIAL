@@ -13,7 +13,7 @@ from services.live_reads import init_screens, screens
 from models.constants import (
     INITIAL_BUDGET, SELL_PENALTY_RATE, BIKE_DOWN_PAYMENT,
     LIFESTYLE_COSTS, ARCHETYPES, WEDDING_COST, SPOUSE_BASE_EXPENSE, MARRIAGE_MONTH,
-    LOAN_INTEREST_RATE, LOAN_TERM_OPTIONS, LOAN_MIN_AMOUNT,
+    MONTHLY_INCOME, LOAN_INTEREST_RATE, LOAN_TERM_OPTIONS, LOAN_MIN_AMOUNT,
     MAX_EMI_TO_INCOME, INSURANCE_PLANS,
     NEGOTIATION_MAX_ROUNDS, SATISFACTION_START, FESTIVAL_EVENT
 )
@@ -405,6 +405,7 @@ def _dashboard_negotiation(user_id, player, game):
         return {
             "active": True,
             "proposal": ctx['proposal'],
+            "income": MONTHLY_INCOME + ARCHETYPES[ctx['archetype']]['income'],
             "round": ctx['round'],
             "max_rounds": NEGOTIATION_MAX_ROUNDS,
             "satisfaction": ctx['satisfaction'],
@@ -807,8 +808,9 @@ def negotiate_interpret():
     text = body.get("message") if isinstance(body, dict) else None
     if not isinstance(text, str) or not text.strip() or len(text) > 500:
         return jsonify(error="Enter a message of up to 500 characters.", needs_rephrase=True), 400
+    # Open conversation runs on the device. Never forward game messages to a hosted model.
     try:
-        extracted = ai_service.extract_intent(text, ctx['proposal'], offline=bool(g.get('solo')))
+        extracted = ai_service.extract_intent(text, ctx['proposal'], offline=True)
         if extracted["intent"] == "ASK_QUESTION":
             topic = extracted["params"]["topic"]
             target = body.get("budget")
@@ -820,7 +822,7 @@ def negotiate_interpret():
             advice = family_budget.discuss(topic, text, player, ctx, target, limits)
             return jsonify(**extracted, discussion=advice, round=ctx["round"],
                            max_rounds=NEGOTIATION_MAX_ROUNDS, confirmation=advice["spouse_line"])
-        arg_features = ai_service.extract_argument_features(text, ctx['proposal'], offline=bool(g.get('solo')))
+        arg_features = ai_service.extract_argument_features(text, ctx['proposal'], offline=True)
     except IntentError as e:
         # Rejected, never guessed. Hand it back for rephrasing.
         return jsonify({"error": str(e), "needs_rephrase": True}), 400
@@ -1015,7 +1017,7 @@ def negotiate_commit():
 
     spouse_name = ARCHETYPES.get(ctx['archetype'], {}).get('name', 'Your spouse')
     voice = ai_service.narrate(result['outcome'], result['reason'], ctx['proposal'],
-                               spouse_name, new_sat, dialogue, offline=bool(g.get('solo')))
+                               spouse_name, new_sat, dialogue, offline=True)
 
     if result["outcome"] == "continue" and not dialogue and voice["ai_source"] == "template":
         offered = params.get("amount", ctx["proposal"]["ask"] * 0.75)

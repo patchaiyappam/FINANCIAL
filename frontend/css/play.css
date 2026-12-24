@@ -279,3 +279,22 @@ button:focus-visible,a:focus-visible,summary:focus-visible { outline-color:#e88e
  .poster p {font-size:.94rem}
  .entry {padding:22px}
 }
+
+/* On-device spouse conversation */
+#spouseAiPanel, #spouseThinking {
+    display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+    gap:.6rem; padding:.75rem; border-radius:14px; margin-bottom:.8rem;
+    background:#eaf1ff; color:#234473; font-size:.83rem; line-height:1.5;
+}
+#spouseAiPanel > div { flex:1 1 190px }
+#spouseAiPanel[data-active=true] { background:#dcf6ed; color:#125744 }
+#spouseAiPanel button, #spouseThinking button, #negoIdeas button {
+    padding:.5rem .75rem; font-size:.8rem; white-space:normal
+}
+#negoChat .ai-voice::before {
+    content:"On-device AI"; display:block; font-size:.69rem; font-weight:700;
+    margin-bottom:.15rem; color:#16604f;
+}
+#negoChat .ai-voice { background:#dcf6ed!important }
+#negoChat .budget-detail { border-left:3px solid #6195de; font-size:.81rem!important }
+#negoChat .budget-detail::before { content:"Game figures"; display:block; font-weight:700 }

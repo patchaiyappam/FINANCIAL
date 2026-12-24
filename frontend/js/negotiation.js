@@ -28,7 +28,8 @@ function familyLoanTaken(amount, emi) {
     returnToBudget();
 }
 
-function renderNegotiation(n, player) {
+function renderNegotiation(n, player, data) {
+    window.spouseAI?.update(data);
     const sec = document.getElementById('negotiationSection');
     if (!sec) return;
     negoEl('backToBudget').hidden = !n?.active;
@@ -86,6 +87,7 @@ function renderNegotiation(n, player) {
 function addBubble(text, who) {
     const chat = document.getElementById('negoChat');
     if (!chat) return;
+    window.spouseAI?.remember(who, text);
     const mine = who === 'you';
     const el = document.createElement('div');
     el.style.cssText = `display:flex; justify-content:${mine ? 'flex-end' : 'flex-start'}; margin-bottom:0.5rem;`;
@@ -99,10 +101,12 @@ function addBubble(text, who) {
     return el.firstElementChild;
 }
 
-function showDiscussion(d) {
+function showDiscussion(d, generated) {
     budgetTarget = d.target;
     negoEl('negoChat').querySelectorAll('button').forEach(button => button.remove());
+    if (generated) addBubble(generated, 'her').classList.add('ai-voice');
     const bubble = addBubble(d.spouse_line, 'her');
+    if (generated) bubble.classList.add('budget-detail');
     const action = (label, review) => {
         const button = document.createElement('button');
         button.className = 'btn-ghost';
@@ -134,6 +138,15 @@ function showDiscussion(d) {
         '. Suggest a budget or say yes, no or later.';
 }
 
+// Only explicit game actions and budget checks need a server request.
+function budgetMessage(text) {
+    if (/\b(loans?|borrow(?:ing|ed)?|debt|emis?|credit|stocks?|shares?|equity|sell(?:ing)?|liquidate|cash out|shortfall|can we afford|what can we afford|how much cash|how can we pay)\b/i.test(text)) return true;
+    if (/^(yes|ok(?:ay)?|sure|deal|go ahead|agree|accept|no|refuse|decline|reject|later|next month|postpone|delay|wait|defer)[.! ]*$/i.test(text)) return true;
+    if (/\b(?:i|we) (?:agree|accept|decline|refuse)|\b(?:let.s|please) (?:postpone|delay|wait|defer)\b/i.test(text)) return true;
+    return /\d/.test(text) && (/^(?:rs\.?|inr|₹)?\s*\d[\d,]*\s*(k|thousand|lakh|l)?[.! ]*$/i.test(text) ||
+        /\b(budget|spend|manage|offer|afford|can do|how about|let.s do|pay|contribute|limit|settle|rupees|inr|rs)\b|₹|\d\s*k\b/i.test(text));
+}
+
 async function negotiateSend(question) {
     const input = document.getElementById('negoInput');
     const btn = document.getElementById('negoSend');
@@ -142,21 +155,42 @@ async function negotiateSend(question) {
     if (typeof question !== 'string') input.value = '';
 
     btn.disabled = true;
+    const local = window.spouseAI?.enabled();
+    const current = _negoState.proposal.archetype_id;
+    const stillHere = () => _negoState?.proposal.archetype_id === current;
+    addBubble(text, 'you');
     try {
+        if (local && typeof question !== 'string' && !budgetMessage(text)) {
+            const line = await spouseAI.reply(text);
+            if (!stillHere()) return;
+            if (line) addBubble(line, 'her').classList.add('ai-voice');
+            else addBubble('Can we talk through what matters most to us before we decide on a budget?', 'her');
+            negoEl('negoHint').textContent = 'No decision made. Offer a budget, say yes, no or later, or keep talking.';
+            return;
+        }
         const res = await gameFetch('negotiate', {
             method: 'POST', headers: await getAuthHeaders(),
             body: JSON.stringify({ message: text, budget: budgetTarget })
         });
         const d = await res.json();
 
+        if (!stillHere()) return;
         if (d.discussion && res.ok) {
-            addBubble(text, 'you');
-            showDiscussion(d.discussion);
+            const event = d.discussion.cash < d.discussion.target ?
+                'The proposed amount is above our current cash.' : 'We can afford the proposed amount.';
+            const line = await window.spouseAI?.reply(text, event);
+            if (stillHere()) showDiscussion(d.discussion, line);
             return;
         }
         if (!res.ok) {
+            if (d.needs_rephrase && local) {
+                const line = await spouseAI.reply(text);
+                if (stillHere() && line) {
+                    addBubble(line, 'her').classList.add('ai-voice');
+                    return;
+                }
+            }
             // Ambiguous input is rejected, not guessed at — ask for a rewrite.
-            addBubble(text, 'you');
             addBubble(d.error || 'Could not send that.', 'her');
             if (!d.needs_rephrase) showToast(d.error || 'Failed', 'error');
             if (!d.needs_rephrase && !input.value) input.value = text;
@@ -164,7 +198,6 @@ async function negotiateSend(question) {
         }
 
         negoEl('negoChat').querySelectorAll('button').forEach(button => button.remove());
-        addBubble(text, 'you');
         _negoPending = { pending_id: d.pending_id, intent: d.intent, params: d.params, message: text };
         document.getElementById('negoConfirmText').innerText = d.confirmation;
         showComposer(false);
@@ -179,6 +212,7 @@ async function negotiateSend(question) {
 
 async function negotiateCommit() {
     if (!_negoPending) return;
+    const message = _negoPending.message;
     const yes = document.getElementById('negoConfirmYes');
     if (yes.disabled) return;
     yes.disabled = negoEl('negoConfirmNo').disabled = true;
@@ -190,13 +224,14 @@ async function negotiateCommit() {
         const d = await res.json();
         if (!res.ok) { showToast(d.error || 'Failed', 'error'); document.getElementById('negoInputRow').style.display = 'flex'; }
         else {
-            if (d.intent === 'ASK_QUESTION' || d.outcome === 'invalid') {
-                addBubble(d.spouse_line, 'her');
-            } else if (d.resolved) {
-                showToast(d.spouse_line, 'info');
-            } else {
-                addBubble(d.spouse_line, 'her');
-                budgetTarget = _negoPending.params.amount || null;
+            // Final choices take effect immediately. Never hold a saved turn open for generation.
+            const line = d.resolved ? null : await window.spouseAI?.reply(message,
+                'The decision is still open. We need to find a compromise.');
+            if (d.resolved) showToast(line || d.spouse_line, 'info');
+            else {
+                const bubble = addBubble(line || d.spouse_line, 'her');
+                if (line) bubble.classList.add('ai-voice');
+                budgetTarget = _negoPending?.params.amount || null;
             }
             if (d.resolved) {
                 const good = ['accepted_full', 'accepted_counter'].includes(d.outcome);

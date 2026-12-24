@@ -16,6 +16,26 @@ async function test(){
             if(url.origin===origin && !url.pathname.endsWith('mascot3d.js'))return route.continue()
             return route.fulfill({contentType:'application/javascript',body:''})
         })
+        // The interactive release test uses a real model. Simulate the native
+        // API locally so automated tests never download weights or need a GPU.
+        await p.addInitScript(() => {
+            window.testPrompts = []
+            Object.defineProperty(window, 'LanguageModel', {configurable:true,value:{
+                availability:async()=> 'available',
+                create:async()=>({
+                    destroy(){},
+                    clone:async()=>({
+                        destroy(){},
+                        async prompt(text) {
+                            window.testPrompts.push(text)
+                            if(text.includes('unavailable now')) throw Error('offline')
+                            if(text.includes('bad quote')) return 'I have already spent ₹64000.'
+                            return 'I would love to cook together at home.'
+                        }
+                    })
+                })
+            }})
+        })
         await p.goto(origin+path)
         return p
     }
@@ -95,6 +115,30 @@ async function test(){
                 }
             }
             if(m===7 && process.env.MM_MARRY){
+                await guest.click('#actionBannerBtn')
+                await guest.locator('#spouseAiPanel[data-active=true]').waitFor()
+                const requests=[]
+                guest.on('request',r=>{if (r.method()==='POST') requests.push(r.url())})
+                const chat=async text=>{
+                    await guest.fill('#negoInput',text)
+                    await guest.click('#negoSend')
+                    await guest.locator('#negoSend:enabled').waitFor()
+                }
+                await chat('My parents offered to help')
+                await chat('What about cooking at home?')
+                const prompts=await guest.evaluate(()=>window.testPrompts)
+                assert.equal(prompts.length,2)
+                assert.match(prompts[1],/My parents offered to help/)
+                assert.match(prompts[1],/Generous and outgoing/)
+                assert.match(prompts[1],/loan to repay|bills are already/)
+                assert.equal(await guest.locator('.ai-voice').count(),2)
+                await chat('bad quote')
+                assert(!((await guest.innerText('#negoChat')).includes('64000')))
+                await chat('unavailable now')
+                assert.equal(await guest.locator('#spouseAiPanel').getAttribute('data-active'),'false')
+                assert.deepEqual(requests,[])
+                assert.equal(await guest.innerText('#negoRound'),'1 / 3')
+                console.log('PASS native AI simulation, local chat, context, malformed replies, fallback')
                 await discussion(guest)
             }
             if(await guest.isVisible('#actionBannerBtn')){

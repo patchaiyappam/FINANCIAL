@@ -459,9 +459,20 @@
                 <div id="negoEv" style="margin-top:0.5rem; font-size:0.78rem; color:var(--text-muted); font-style:italic;"></div>
             </div>
 
+            <div id="spouseAiPanel">
+                <div>
+                    <strong id="spouseAiLabel">Standard conversation</strong>
+                    <div role="status" id="spouseAiStatus">Checking on-device AI support…</div>
+                </div>
+                <button type="button" id="spouseAiToggle" class="btn-ghost" hidden>Enable AI</button>
+            </div>
             <div id="negoBalance" style="font-size:.88rem;font-weight:600;margin-bottom:.7rem"></div>
-            <div id="negoChat" role="log" aria-label="Family conversation" aria-live="polite" style="max-height:230px; overflow-y:auto; margin-bottom:0.9rem;"></div>
+            <div id="negoChat" role="log" aria-label="Family conversation" aria-live="polite" style="max-height:min(45vh,360px); overflow-y:auto; margin-bottom:0.9rem;"></div>
 
+            <div id="spouseThinking" hidden>
+                <span role="status">Thinking about your message…</span>
+                <button type="button" class="btn-ghost" id="skipAi">Stop AI</button>
+            </div>
             <div id="negoConfirm" style="display:none; padding:0.85rem 1rem; border-radius:var(--radius-md); background:rgba(245,158,11,0.12); margin-bottom:0.8rem;">
                 <div style="font-size:0.88rem; font-weight:600; margin-bottom:0.6rem;" id="negoConfirmText"></div>
                 <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
@@ -567,6 +578,7 @@
     <script src="./js/solo.js"></script>
     <script src="./js/effects.js"></script>
     <script src="./js/mascot.js"></script>
+    <script src="./js/spouse-ai.js"></script>
     <script src="./js/negotiation.js"></script>
     <script src="./js/family-offers.js"></script>
     <script src="./js/journey.js"></script>

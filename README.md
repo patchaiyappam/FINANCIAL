@@ -199,3 +199,11 @@ python backend/tools/strategy_simulation.py --output .test-runtime/strategies.js
 
 See [Project state](PROJECT_STATE.md) for test coverage, [Fresh deployment](DEPLOY_FRESH.md)
 for the new database and [Runbook](RUNBOOK.md) for recovery during an event.
+
+## Month 7 on-device spouse conversation
+
+Married players can talk freely in English during **Discuss the budget**. The browser uses its built-in Prompt API when ready. If a download is needed the player chooses whether to start it. Browsers without that API can offer **Download AI** for the local Qwen2.5-0.5B-Instruct model (about 550 MB including its runtime). The browser may need to download files again if it cannot cache them. Use Wi-Fi. Choose **Turn off AI** or **Stop AI** to return to standard replies.
+
+The local model sees the spouse's personality and mood, recent messages and a summary of simulated household finances. Small models can misunderstand a question. Use the game figures to check the exact cost. Conversation memory resets on refresh or when the discussion closes. The game still sends offers, decisions and funding questions to its own backend for validation. Those messages may be saved with the game. Avoid personal information. No AI provider key is required. Both solo and hosted games use the same server rules and confirmation gates.
+
+For developers, the optional worker loads pinned [Transformers.js](https://www.npmjs.com/package/@huggingface/transformers/v/3.8.1) and [Qwen weights](https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/tree/22942cb7d7ba4cc81bb4673549ca4d4614469b5e) only on request. Native availability varies by browser and hardware. See the [Prompt API requirements](https://developer.chrome.com/docs/ai/prompt-api). The browser fixture simulates the native model so regression tests need no model downloads.

@@ -300,7 +300,7 @@ async function loadDashboard(background = false) {
 
         renderInsurance(data.insurance);
 
-        if (window.renderNegotiation) renderNegotiation(data.negotiation, p);
+        if (window.renderNegotiation) renderNegotiation(data.negotiation, p, data);
         if (window.mascotUpdate) mascotUpdate(data);
 
         // ── Courtship & Marriage UI Render ──
