@@ -29,6 +29,7 @@ async function test(){
                         async prompt(text) {
                             window.testPrompts.push(text)
                             if(text.includes('unavailable now')) throw Error('offline')
+                            if(text.includes('family worry')) return "I'm worried we can't pay them back."
                             if(text.includes('bad quote')) return 'I have already spent ₹64000.'
                             return 'I would love to cook together at home.'
                         }
@@ -134,6 +135,8 @@ async function test(){
                 assert.equal(await guest.locator('.ai-voice').count(),2)
                 await chat('bad quote')
                 assert(!((await guest.innerText('#negoChat')).includes('64000')))
+                await chat('family worry test')
+                assert(!((await guest.innerText('#negoChat')).includes('pay them back')))
                 await chat('unavailable now')
                 assert.equal(await guest.locator('#spouseAiPanel').getAttribute('data-active'),'false')
                 assert.deepEqual(requests,[])

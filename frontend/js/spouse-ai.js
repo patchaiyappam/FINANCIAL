@@ -132,7 +132,9 @@ window.spouseAI = (() => {
             h.debt ? 'We still have a loan to repay.' : 'We have no debt.';
         const system = `You are my wife, planning a party with me. ${h.voice} You feel ${h.mood}. Respond warmly in one complete line of casual English. No numbers or narration.`;
         const last = memory.slice(0,-1).filter(m=>m.role==='user').slice(-2).map(m=>m.content.slice(0,110).replace(/[<>]/g,''));
-        const context = [room,pressure];
+        // Don't make a bank loan sound like a debt to either family.
+        const context = [room];
+        if (!/parents|disappoint|embarrass/i.test(text)) context.push(pressure);
         if (h.reserve < h.living/4) context.push('Our emergency savings are thin.');
         if (/stock|share|sell/i.test(text)) context.push(h.stocks >= 1 ?
             'Selling shares only pays next month after a penalty.' : 'We have no shares to sell.');
@@ -149,16 +151,19 @@ ${previous}I say: "${text.slice(0,500).replace(/[<>]/g,'')}"`;
     }
     function opening(text, event) {
         if (event.startsWith('The decision')) return "I feel";
-        if (/cook|potluck|home.?made|at home/i.test(text)) return "We could cook together and";
-        if (/disappoint|embarrass/i.test(text)) return "I'm sure our families will understand if we";
-        if (/loan|borrow|emi/i.test(text)) return "I worry about adding another payment when";
-        if (/stock|share|sell/i.test(text)) return "I’d rather keep our shares because";
+        if (/cook|potluck|home.?made|at home/i.test(text)) return "We could make a simple dinner together and";
+        if (/disappoint|embarrass/i.test(text)) return "I think our families will enjoy a simple meal together because";
+        if (/loan|borrow|emi/i.test(text)) return household.canBorrow ?
+            "I worry about adding another payment when" : "We can keep the cost down by";
+        if (/stock|share|sell/i.test(text)) return household.stocks >= 1 ?
+            "Selling shares won't help us today because" : "We could spend less by";
         return "I";
     }
     function clean(value) {
         if (typeof value !== 'string') return null;
         const line = value.trim().replace(/^(wife|spouse|assistant):\s*/i,'').split('\n')[0].replace(/^["“]|["”]$/g,'');
         if (line.length < 5 || /[\d₹$<>]|https?:|\b(i|we)(?:'ve| have| just)? (?:sold|paid|borrowed|transferred|spent|approved)\b/i.test(line)) return null;
+        if (/\b(?:pay|paying|paid) (?:them|him|her|(?:my|our|your) (?:parents|family)) back|\b(?:owe|repay|owed|borrowed from) (?:them|him|her|(?:my|our|your) (?:parents|family))\b/i.test(line)) return null;
         if (/can't assist|your partner|the husband|the wife|as a language model/i.test(line)) return null;
         if (/\b(buy|purchase)\b.{0,24}\b(stocks?|shares?)\b|\bas an ai\b/i.test(line)) return null;
         const sentences = line.match(/[^.!?]+[.!?]+/g);
